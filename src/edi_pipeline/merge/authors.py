@@ -178,34 +178,39 @@ def resolve_authors(
 ) -> setmatch.ResolveResult:
     """Run setmatch on the given records; `resolve_options` go to `setmatch.resolve` as they are.
 
-    With `orcid_by_sciper`, shared ORCIDs become `must_link` pairs (see
-    `orcid_must_links`). Without a `judge` option it is a plain run, with no
-    LLM step.
+    The profiles with a sciper are passed as `distinct`: one sciper is one
+    person, so no two of them are ever grouped. Where Infoscience looks wrong
+    (one person under two scipers), setmatch does not merge them: it lists the
+    pair in its `review_distinct` frame. With `orcid_by_sciper`, shared ORCIDs
+    become `must_link` pairs (see `orcid_must_links`). Without a `judge`
+    option it is a plain run, with no LLM step.
     """
     publications_frame, authorships_frame, matches_frame = setmatch_frames(publications, works, matches)
+    scipers = sorted({a["sciper"] for p in publications for a in p["authors"] if a.get("sciper")})
+    distinct = pd.DataFrame({"profile_id": [f"sciper_{s}" for s in scipers], "source": INFOSCIENCE})
     must_link = None
     if orcid_by_sciper:
-        scipers = {a["sciper"] for p in publications for a in p["authors"] if a.get("sciper")}
         must_link = orcid_must_links(works, orcid_by_sciper, scipers, confirmed_orcids_only)
     logger.info(
-        "setmatch: %d publications, %d authorships, %d profiles, %d publication matches, %d must-link pairs",
+        "setmatch: %d publications, %d authorships, %d profiles, %d publication matches, "
+        "%d distinct profiles (scipers), %d must-link pairs",
         len(publications_frame), len(authorships_frame),
         len(authorships_frame.drop_duplicates(["profile_id", "source"])), len(matches_frame),
-        0 if must_link is None else len(must_link),
+        len(distinct), 0 if must_link is None else len(must_link),
     )
     return setmatch.resolve(
         publications_frame, authorships_frame,
-        publication_matches=matches_frame, must_link=must_link, **resolve_options,
+        publication_matches=matches_frame, must_link=must_link, distinct=distinct, **resolve_options,
     )
 
 
-def kept_clusters(partition: pd.DataFrame) -> list[dict[str, list[str]]]:
-    """The clusters that hold at least one sciper, each with all its profiles.
+def kept_clusters(partition: pd.DataFrame) -> list[dict[str, Any]]:
+    """The clusters that hold a sciper, each with all its profiles.
 
     `partition` is `ResolveResult.partition` (one row per profile with its
-    `block_id`). Each kept cluster is {"scipers", "infoscience", "openalex"}:
-    the scipers it holds (several mean setmatch merged two EPFL people, to
-    look at), its other Infoscience profile IDs, and its OpenAlex profile
+    `block_id`). Each kept cluster is {"sciper", "infoscience", "openalex"}:
+    its sciper (never two: `resolve_authors` passes the scipers as distinct
+    people), its other Infoscience profile IDs, and its OpenAlex profile
     IDs. A cluster without a sciper is dropped.
     """
     clusters = []
@@ -213,8 +218,9 @@ def kept_clusters(partition: pd.DataFrame) -> list[dict[str, list[str]]]:
         infoscience = sorted(block.loc[block["source"] == INFOSCIENCE, "profile_id"])
         scipers = [pid.removeprefix("sciper_") for pid in infoscience if pid.startswith("sciper_")]
         if scipers:
+            (sciper,) = scipers
             clusters.append({
-                "scipers": scipers,
+                "sciper": sciper,
                 "infoscience": [pid for pid in infoscience if not pid.startswith("sciper_")],
                 "openalex": sorted(block.loc[block["source"] == OPENALEX, "profile_id"]),
             })

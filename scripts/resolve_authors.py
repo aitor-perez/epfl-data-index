@@ -15,11 +15,13 @@ Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 4. Keep the clusters that hold a sciper.
 
 Output, in <data>/authors/:
-- clusters.jsonl: one kept cluster per line, {"scipers", "infoscience", "openalex"}: its
-  scipers (more than one means two EPFL people were merged, to look at), its other
-  Infoscience profile IDs and its OpenAlex author IDs
+- clusters.jsonl: one kept cluster per line, {"sciper", "infoscience", "openalex"}: its
+  sciper, its other Infoscience profile IDs and its OpenAlex author IDs. Two scipers are
+  never grouped: they are passed to setmatch as distinct people.
 - setmatch's own frames as CSV: partition, pair_probabilities, block_probabilities,
-  verdicts, review_pairs, review_publications, review_unlinked_authors
+  verdicts, review_pairs, review_publications, review_unlinked_authors, and
+  review_distinct: the pairs of scipers the data would have linked (same name, shared
+  profiles), which may be one person entered twice in Infoscience
 """
 import argparse
 import json
@@ -88,7 +90,8 @@ def main() -> None:
     print(f"{len(clusters)} kept clusters -> {out_dir / 'clusters.jsonl'}")
     print(f"  OpenAlex profiles per cluster: none {profiles_per_cluster[0]}, one {profiles_per_cluster[1]}, "
           f"two {profiles_per_cluster[2]}, three or more {profiles_per_cluster[3]}")
-    print(f"  clusters with two or more scipers: {sum(len(cluster['scipers']) > 1 for cluster in clusters)}")
+    print(f"  pairs of scipers that resemble each other: {len(result.review_distinct)} "
+          f"-> {out_dir / 'review_distinct.csv'}")
     print(f"  pairs to review: {len(result.review_pairs)} -> {out_dir / 'review_pairs.csv'}")
 
 

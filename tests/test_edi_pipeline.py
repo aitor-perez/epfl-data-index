@@ -383,7 +383,26 @@ def test_resolve_authors_keeps_sciper_anchored_clusters():
     work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None), ("A2", "Jane Smith", None, None)])
     out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1)
     clusters = authors.kept_clusters(out.partition)
-    assert clusters == [{"scipers": ["123456"], "infoscience": [], "openalex": ["A1"]}]  # Jane Smith's cluster is dropped
+    assert clusters == [{"sciper": "123456", "infoscience": [], "openalex": ["A1"]}]  # Jane Smith's cluster is dropped
+
+
+def test_resolve_authors_never_groups_two_scipers():
+    from edi_pipeline.merge import authors
+
+    # Two EPFL people with one name, each on a paper of their own; OpenAlex has them as one author.
+    pubs = [
+        parse_publication({**_item([{"value": "Rubin, Thomas", "authority": UUID_A}]), "uuid": "pub-1"}),
+        parse_publication({
+            **_item([{"value": "Rubin, Thomas", "authority": "will be referenced::SCIPER-ID::654321"}]),
+            "uuid": "pub-2",
+        }),
+    ]
+    works = [_oa_work("W1", [("A1", "Thomas Rubin", None, None)]), _oa_work("W2", [("A1", "Thomas Rubin", None, None)])]
+    out = authors.resolve_authors(pubs, works, [("pub-1", works[0]["id"]), ("pub-2", works[1]["id"])], seed=1)
+    clusters = authors.kept_clusters(out.partition)
+    assert sorted(cluster["sciper"] for cluster in clusters) == ["123456", "654321"]
+    assert sum(cluster["openalex"] == ["A1"] for cluster in clusters) == 1  # A1 goes to one of them
+    assert len(out.review_distinct) == 1  # and the pair is listed, for Infoscience to look at
 
 
 # --- environment and judge ---------------------------------------------------
