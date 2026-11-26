@@ -436,6 +436,7 @@ def test_rcp_judge_only_when_configured(monkeypatch):
     judge = authors.rcp_judge()
     assert isinstance(judge, authors.setmatch.OpenAICompatibleJudge)
     assert judge.request_options == {"reasoning_effort": config.JUDGE_REASONING_EFFORT}
+    assert judge.parallel == config.JUDGE_PARALLEL_REQUESTS
 
 
 # --- pipeline steps ----------------------------------------------------------

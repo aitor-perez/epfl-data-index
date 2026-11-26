@@ -48,6 +48,7 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 # and not in the environment.
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
+JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
 
 # Publication types fetched from OpenAlex (profdb parity).
 OPENALEX_TYPES = "article|book|book-chapter"

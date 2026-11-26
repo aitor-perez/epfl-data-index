@@ -1,7 +1,8 @@
 """Find which author profiles are the same person, and keep the EPFL researchers' clusters.
 
     python scripts/resolve_authors.py [--since 2016] [--data data] [--refresh]
-                                      [--no-judge] [--max-authors N] [--workers 8]
+                                      [--no-judge] [--batches N] [--batch-size N]
+                                      [--max-authors N] [--workers 8]
 
 Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 
@@ -9,9 +10,10 @@ Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 2. Match the publications of the two sources.
 3. Disambiguate the authors with setmatch, on the Infoscience publications and the OpenAlex
    works matched to them. ORCIDs shared by a sciper and an OpenAlex author are hard links.
-   The LLM judge is asked when RCP is configured (RCP_BASE_URL), unless --no-judge; its
-   answers are kept in <data>/verdicts.jsonl, one line per question, which can be corrected
-   by hand.
+   The LLM judge is asked when RCP is configured (RCP_BASE_URL), unless --no-judge: the
+   sampling stops --batches times to ask it --batch-size questions, then runs until it
+   settles. Its answers are kept in <data>/verdicts.jsonl, one line per question, which
+   can be corrected by hand.
 4. Keep the clusters that hold a sciper.
 
 Output, in <data>/authors/:
@@ -47,6 +49,10 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path("data"), help="folder for the cache of verdicts and the results")
     parser.add_argument("--refresh", action="store_true", help="download every year again, ignoring the yearly cache")
     parser.add_argument("--no-judge", action="store_true", help="plain run: the LLM judge is not asked")
+    parser.add_argument("--batches", type=int, default=None,
+                        help="how many times the judge is asked (default: setmatch's, 5)")
+    parser.add_argument("--batch-size", type=int, default=None,
+                        help="questions per batch (default: setmatch's, 200)")
     parser.add_argument("--max-authors", type=int, default=None,
                         help="leave out publications with this many authors or more (large collaborations)")
     parser.add_argument("--workers", type=int, default=8, help="processes used by setmatch (default 8)")
@@ -72,10 +78,15 @@ def main() -> None:
     judge = None if args.no_judge else authors.rcp_judge(str(args.data / "verdicts.jsonl"))
     print("judge:", f"{judge.model}, answers in {args.data / 'verdicts.jsonl'}" if judge else "none (plain run)")
 
+    options = {}
+    if args.batches is not None:
+        options["max_rounds"] = args.batches + 1  # setmatch counts the last stretch too
+    if args.batch_size is not None:
+        options["judge_batch_size"] = args.batch_size
     started = time.time()
     result = authors.resolve_authors(
         list(publications.values()), matched_works, pairs,
-        orcid_by_sciper=fetch_orcid_map(), judge=judge, workers=args.workers, seed=42,
+        orcid_by_sciper=fetch_orcid_map(), judge=judge, workers=args.workers, seed=42, **options,
     )
     clusters = authors.kept_clusters(result.partition)
 
