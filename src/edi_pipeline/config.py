@@ -49,6 +49,10 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
 JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
+# From this many authors on, setmatch keeps of a publication only the authors who also
+# appear in a smaller one, and the researchers with a sciper (its
+# large_publication_authors): the collaboration papers otherwise take hours.
+LARGE_PUBLICATION_AUTHORS = 300
 # A profile stays in a researcher's cluster if a chain of links of at least this
 # probability joins it to the sciper (merge/authors.py, kept_clusters).
 MIN_CLUSTER_LINK = 0.5

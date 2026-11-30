@@ -183,8 +183,11 @@ def resolve_authors(
     person, so no two of them are ever grouped. Where Infoscience looks wrong
     (one person under two scipers), setmatch does not merge them: it lists the
     pair in its `review_distinct` frame. With `orcid_by_sciper`, shared ORCIDs
-    become `must_link` pairs (see `orcid_must_links`). Without a `judge`
-    option it is a plain run, with no LLM step.
+    become `must_link` pairs (see `orcid_must_links`). Publications of
+    `config.LARGE_PUBLICATION_AUTHORS` authors or more count only for their
+    authors who also appear in a smaller publication, and for the scipers
+    (setmatch's `large_publication_authors`). Without a `judge` option it is
+    a plain run, with no LLM step.
     """
     publications_frame, authorships_frame, matches_frame = setmatch_frames(publications, works, matches)
     scipers = sorted({a["sciper"] for p in publications for a in p["authors"] if a.get("sciper")})
@@ -199,6 +202,7 @@ def resolve_authors(
         len(authorships_frame.drop_duplicates(["profile_id", "source"])), len(matches_frame),
         len(distinct), 0 if must_link is None else len(must_link),
     )
+    resolve_options.setdefault("large_publication_authors", config.LARGE_PUBLICATION_AUTHORS)
     return setmatch.resolve(
         publications_frame, authorships_frame,
         publication_matches=matches_frame, must_link=must_link, distinct=distinct, **resolve_options,

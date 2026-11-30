@@ -2,7 +2,7 @@
 
     python scripts/resolve_authors.py [--since 2016] [--data data] [--refresh]
                                       [--no-judge] [--batches N] [--batch-size N]
-                                      [--max-authors N] [--workers 8]
+                                      [--workers 8]
 
 Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 
@@ -10,6 +10,8 @@ Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 2. Match the publications of the two sources.
 3. Disambiguate the authors with setmatch, on the Infoscience publications and the OpenAlex
    works matched to them. ORCIDs shared by a sciper and an OpenAlex author are hard links.
+   Publications of 300 authors or more (config.LARGE_PUBLICATION_AUTHORS) count only for
+   their authors who also appear in a smaller one, and for the researchers with a sciper.
    The LLM judge is asked when RCP is configured (RCP_BASE_URL), unless --no-judge: the
    sampling stops --batches times to ask it --batch-size questions, then runs until it
    settles. Its answers are kept in <data>/verdicts.jsonl, one line per question, which
@@ -55,8 +57,6 @@ def main() -> None:
                         help="how many times the judge is asked (default: setmatch's, 5)")
     parser.add_argument("--batch-size", type=int, default=None,
                         help="questions per batch (default: setmatch's, 200)")
-    parser.add_argument("--max-authors", type=int, default=None,
-                        help="leave out publications with this many authors or more (large collaborations)")
     parser.add_argument("--workers", type=int, default=8, help="processes used by setmatch (default 8)")
     args = parser.parse_args()
 
@@ -70,10 +70,6 @@ def main() -> None:
     matches, _ = match_publications(publications, works)
     pairs = [(publication["id"], work["id"]) for publication, work, *_ in matches]
 
-    if args.max_authors:
-        publications = {k: p for k, p in publications.items() if len(p["authors"]) < args.max_authors}
-        works = {k: w for k, w in works.items() if len(w["authorships"]) < args.max_authors}
-    pairs = [(uuid, work_id) for uuid, work_id in pairs if uuid in publications and work_id in works]
     matched_works = [works[work_id] for _, work_id in pairs]
     print(f"{len(publications)} Infoscience publications, {len(matched_works)} matched OpenAlex works")
 
@@ -100,6 +96,7 @@ def main() -> None:
     profiles_per_cluster = Counter(min(len(cluster["openalex"]), 3) for cluster in clusters)
     print(f"setmatch: {time.time() - started:.0f} s, {len(result.partition)} profiles, "
           f"{len(result.verdicts)} verdicts")
+    print(f"  authors of large publications seen nowhere else, left out: {result.stats.left_out_profiles}")
     print(f"{len(clusters)} kept clusters -> {out_dir / 'clusters.jsonl'}")
     print(f"  OpenAlex profiles per cluster: none {profiles_per_cluster[0]}, one {profiles_per_cluster[1]}, "
           f"two {profiles_per_cluster[2]}, three or more {profiles_per_cluster[3]}")
