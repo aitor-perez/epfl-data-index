@@ -49,6 +49,9 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
 JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
+# A profile stays in a researcher's cluster if a chain of links of at least this
+# probability joins it to the sciper (merge/authors.py, kept_clusters).
+MIN_CLUSTER_LINK = 0.5
 
 # Publication types fetched from OpenAlex (profdb parity).
 OPENALEX_TYPES = "article|book|book-chapter"

@@ -382,8 +382,9 @@ def test_resolve_authors_keeps_sciper_anchored_clusters():
     pub = parse_publication(_item([{"value": "Bierlaire, Michel", "authority": UUID_A}, {"value": "Smith, Jane"}]))
     work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None), ("A2", "Jane Smith", None, None)])
     out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1)
-    clusters = authors.kept_clusters(out.partition)
-    assert clusters == [{"sciper": "123456", "infoscience": [], "openalex": ["A1"]}]  # Jane Smith's cluster is dropped
+    clusters = authors.kept_clusters(out.partition, out.pair_probabilities)
+    # Jane Smith's cluster is dropped
+    assert clusters == [{"sciper": "123456", "infoscience": [], "openalex": ["A1"], "doubtful": []}]
 
 
 def test_resolve_authors_never_groups_two_scipers():
@@ -399,10 +400,35 @@ def test_resolve_authors_never_groups_two_scipers():
     ]
     works = [_oa_work("W1", [("A1", "Thomas Rubin", None, None)]), _oa_work("W2", [("A1", "Thomas Rubin", None, None)])]
     out = authors.resolve_authors(pubs, works, [("pub-1", works[0]["id"]), ("pub-2", works[1]["id"])], seed=1)
-    clusters = authors.kept_clusters(out.partition)
+    clusters = authors.kept_clusters(out.partition, out.pair_probabilities)
     assert sorted(cluster["sciper"] for cluster in clusters) == ["123456", "654321"]
-    assert sum(cluster["openalex"] == ["A1"] for cluster in clusters) == 1  # A1 goes to one of them
+    # A1 is grouped with one of them, on a toss-up: it is kept by neither, and listed as doubtful.
+    assert [cluster["openalex"] for cluster in clusters] == [[], []]
+    assert sorted(d for cluster in clusters for d in cluster["doubtful"]) == ["openalex:A1"]
     assert len(out.review_distinct) == 1  # and the pair is listed, for Infoscience to look at
+
+
+def test_kept_clusters_leave_out_the_profiles_setmatch_doubts():
+    import pandas as pd
+    from edi_pipeline.merge import authors
+
+    # One block: the sciper, firmly linked to A1, which is firmly linked to A2 (a chain);
+    # A3 hangs on a link at 0.17 only, and x has no link at all.
+    partition = pd.DataFrame({
+        "block_id": ["0"] * 5 + ["1"],
+        "source": ["infoscience", "openalex", "openalex", "openalex", "infoscience", "openalex"],
+        "profile_id": ["sciper_1", "A1", "A2", "A3", "x", "A9"],
+    })
+    pairs = pd.DataFrame(
+        [("sciper_1", "infoscience", "A1", "openalex", 0.99), ("A1", "openalex", "A2", "openalex", 0.8),
+         ("A3", "openalex", "A1", "openalex", 0.17), ("A9", "openalex", "A1", "openalex", 0.9)],
+        columns=["profile_id_1", "source_1", "profile_id_2", "source_2", "probability"],
+    )
+    assert authors.kept_clusters(partition, pairs) == [{
+        "sciper": "1", "infoscience": [], "openalex": ["A1", "A2"],
+        "doubtful": ["infoscience:x", "openalex:A3"],  # A9 is in another block: its link does not count
+    }]
+    assert authors.kept_clusters(partition, pairs, min_link=0.1)[0]["openalex"] == ["A1", "A2", "A3"]
 
 
 # --- environment and judge ---------------------------------------------------

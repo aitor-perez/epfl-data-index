@@ -17,9 +17,11 @@ Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 4. Keep the clusters that hold a sciper.
 
 Output, in <data>/authors/:
-- clusters.jsonl: one kept cluster per line, {"sciper", "infoscience", "openalex"}: its
-  sciper, its other Infoscience profile IDs and its OpenAlex author IDs. Two scipers are
-  never grouped: they are passed to setmatch as distinct people.
+- clusters.jsonl: one kept cluster per line, {"sciper", "infoscience", "openalex",
+  "doubtful"}: its sciper, its other Infoscience profile IDs, its OpenAlex author IDs, and
+  the profiles setmatch grouped with them on links it gives less than an even chance,
+  which are left out. Two scipers are never grouped: they are passed to setmatch as
+  distinct people.
 - setmatch's own frames as CSV: partition, pair_probabilities, block_probabilities,
   verdicts, review_pairs, review_publications, review_unlinked_authors, and
   review_distinct: the pairs of scipers the data would have linked (same name, shared
@@ -88,7 +90,7 @@ def main() -> None:
         list(publications.values()), matched_works, pairs,
         orcid_by_sciper=fetch_orcid_map(), judge=judge, workers=args.workers, seed=42, **options,
     )
-    clusters = authors.kept_clusters(result.partition)
+    clusters = authors.kept_clusters(result.partition, result.pair_probabilities)
 
     result.to_csv(out_dir)
     with open(out_dir / "clusters.jsonl", "w", encoding="utf-8") as out:
@@ -101,6 +103,7 @@ def main() -> None:
     print(f"{len(clusters)} kept clusters -> {out_dir / 'clusters.jsonl'}")
     print(f"  OpenAlex profiles per cluster: none {profiles_per_cluster[0]}, one {profiles_per_cluster[1]}, "
           f"two {profiles_per_cluster[2]}, three or more {profiles_per_cluster[3]}")
+    print(f"  doubtful profiles left out of their cluster: {sum(len(c['doubtful']) for c in clusters)}")
     print(f"  pairs of scipers that resemble each other: {len(result.review_distinct)} "
           f"-> {out_dir / 'review_distinct.csv'}")
     print(f"  pairs to review: {len(result.review_pairs)} -> {out_dir / 'review_pairs.csv'}")

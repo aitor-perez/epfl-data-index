@@ -205,24 +205,58 @@ def resolve_authors(
     )
 
 
-def kept_clusters(partition: pd.DataFrame) -> list[dict[str, Any]]:
-    """The clusters that hold a sciper, each with all its profiles.
+def kept_clusters(
+    partition: pd.DataFrame,
+    pair_probabilities: pd.DataFrame,
+    min_link: float = config.MIN_CLUSTER_LINK,
+) -> list[dict[str, Any]]:
+    """The clusters that hold a sciper, each with the profiles that are firmly in it.
 
-    `partition` is `ResolveResult.partition` (one row per profile with its
-    `block_id`). Each kept cluster is {"sciper", "infoscience", "openalex"}:
+    `partition` and `pair_probabilities` are the frames of that name of a
+    `ResolveResult`: one row per profile with its `block_id`, and one row
+    per pair of profiles that could be one person, with its probability.
+
+    setmatch's partition is its single best grouping, and it can hold a
+    profile that setmatch itself doubts: one whose every link to the rest
+    has a low probability. Step 5 fetches all the works of every profile
+    kept, so such a profile would bring a stranger's publications. A cluster
+    therefore keeps the profiles joined to its sciper by a chain of links of
+    at least `min_link`, inside the block; the others are listed apart.
+
+    Each kept cluster is {"sciper", "infoscience", "openalex", "doubtful"}:
     its sciper (never two: `resolve_authors` passes the scipers as distinct
-    people), its other Infoscience profile IDs, and its OpenAlex profile
-    IDs. A cluster without a sciper is dropped.
+    people), its other Infoscience profile IDs, its OpenAlex profile IDs,
+    and the profiles left out, as "<source>:<profile ID>". A block without
+    a sciper is dropped.
     """
+    block_of = dict(zip(zip(partition["source"], partition["profile_id"]), partition["block_id"]))
+    strong: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    pairs = pair_probabilities
+    firm = pairs[pairs["probability"].astype(float) >= min_link]
+    for p, q in zip(
+        zip(firm["source_1"], firm["profile_id_1"]), zip(firm["source_2"], firm["profile_id_2"])
+    ):
+        if block_of[p] == block_of[q]:
+            strong.setdefault(p, []).append(q)
+            strong.setdefault(q, []).append(p)
+
     clusters = []
     for _, block in partition.groupby("block_id", sort=True):
-        infoscience = sorted(block.loc[block["source"] == INFOSCIENCE, "profile_id"])
-        scipers = [pid.removeprefix("sciper_") for pid in infoscience if pid.startswith("sciper_")]
-        if scipers:
-            (sciper,) = scipers
-            clusters.append({
-                "sciper": sciper,
-                "infoscience": [pid for pid in infoscience if not pid.startswith("sciper_")],
-                "openalex": sorted(block.loc[block["source"] == OPENALEX, "profile_id"]),
-            })
+        members = sorted(zip(block["source"], block["profile_id"]))
+        scipers = [m for m in members if m[0] == INFOSCIENCE and m[1].startswith("sciper_")]
+        if not scipers:
+            continue
+        (anchor,) = scipers
+        kept, waiting = {anchor}, [anchor]
+        while waiting:
+            for other in strong.get(waiting.pop(), ()):
+                if other not in kept:
+                    kept.add(other)
+                    waiting.append(other)
+        clusters.append({
+            "sciper": anchor[1].removeprefix("sciper_"),
+            "infoscience": [i for s, i in members if s == INFOSCIENCE and (s, i) in kept - {anchor}],
+            "openalex": [i for s, i in members if s == OPENALEX and (s, i) in kept],
+            "doubtful": [f"{s}:{i}" for s, i in members if (s, i) not in kept],
+        })
     return clusters
