@@ -540,7 +540,31 @@ def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeyp
     work = pipeline.slim_work(_oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)]))
     rows = pipeline.researcher_authorships(clusters, {publication["uuid"]: publication}, {work["id"]: work})
     # The doubtful profile A7 brings nothing to the second researcher.
-    assert rows == [("123456", "infoscience", "pub-1"), ("123456", "openalex", work["id"])]
+    assert rows == [
+        ("123456", "infoscience", "pub-1", "ext_Bierlaire_M"), ("123456", "openalex", work["id"], "A1"),
+    ]
+
+
+def test_step_5_sets_aside_openalex_profiles_holding_several_people():
+    from edi_pipeline import pipeline
+
+    def work(wid, author, epfl):
+        raw = _oa_work(wid, [(author, "N", None, None)])
+        raw["authorships"][0]["institutions"] = [{"id": "https://openalex.org/I5124864" if epfl else "https://openalex.org/I1"}]
+        return pipeline.slim_work(raw)
+
+    works, rows = {}, []
+    for author, sciper, n, at_epfl in (("A1", "1", 60, 0), ("A2", "2", 60, 30), ("A3", "3", 10, 0), ("A4", "4", 60, 3)):
+        for i in range(n):
+            w = work(f"W{author}{i}", author, epfl=i < at_epfl)
+            works[w["id"]] = w
+            rows.append((sciper, "openalex", w["id"], author))
+    matched = [w for w in works if "WA4" in w][10:16]  # six other works of A4 are also in Infoscience
+    out = pipeline.implausible_profiles(rows, works, matched, years=2)
+    # A1: 30 works a year, none tied to EPFL. A2 has the tie, A3 not the volume, and A4 is
+    # tied by 3 EPFL affiliations and 6 Infoscience records: 9 of 60, above a tenth.
+    assert out == {"A1": {"sciper": "1", "works": 60, "tied": 0}}
+    assert set(pipeline.implausible_profiles(rows, works, matched, years=2, max_epfl_share=0.2)) == {"A1", "A4"}
 
 
 # --- environment and judge ---------------------------------------------------

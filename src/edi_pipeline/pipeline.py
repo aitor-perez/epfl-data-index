@@ -16,6 +16,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, Iterable
 
+from edi_pipeline.config import (
+    EPFL_OPENALEX_ID,
+    IMPLAUSIBLE_MAX_EPFL_SHARE,
+    IMPLAUSIBLE_WORKS_PER_YEAR,
+)
 from edi_pipeline.download import (
     download_infoscience,
     download_openalex_by_authors,
@@ -33,7 +38,9 @@ def slim_work(work: dict[str, Any]) -> dict[str, Any]:
     """A raw OpenAlex work reduced to what matching and author disambiguation read.
 
     Ten years of works are held in memory at once: the abstract and the
-    institutions of every authorship are left in the cache files.
+    institutions of every authorship are left in the cache files. Of the
+    institutions only `is_epfl` is kept: whether the author signed with an
+    EPFL affiliation (same rule as `fetch.openalex.parse_work`).
     """
     return {
         "id": work["id"],
@@ -51,6 +58,11 @@ def slim_work(work: dict[str, Any]) -> dict[str, Any]:
                 },
                 "raw_author_name": authorship.get("raw_author_name"),
                 "raw_orcid": authorship.get("raw_orcid"),
+                "is_epfl": any(
+                    ancestor and ancestor.rsplit("/", 1)[-1] == EPFL_OPENALEX_ID
+                    for institution in authorship.get("institutions") or []
+                    for ancestor in (institution.get("lineage") or [institution.get("id")])
+                ),
             }
             for authorship in work.get("authorships") or []
         ],
@@ -163,16 +175,17 @@ def researcher_authorships(
     clusters: Iterable[dict[str, Any]],
     publications: dict[str, dict[str, Any]],
     works: dict[str, dict[str, Any]],
-) -> list[tuple[str, str, str]]:
-    """Step 5: (sciper, source, record ID) for every record a kept profile signed.
+) -> list[tuple[str, str, str, str]]:
+    """Step 5: (sciper, source, record ID, profile ID) for every record a kept profile signed.
 
     An Infoscience publication counts for a researcher when one of its
     authors is the sciper or one of the cluster's other Infoscience
     profiles; an OpenAlex work when one of its authors is one of the
     cluster's OpenAlex author IDs (of the first 100, for a work fetched in
     step 5 with 300 authors or more: a collaboration paper is then credited
-    through its Infoscience record, when there is one). Doubtful profiles
-    are not in the clusters' lists, so they bring nothing.
+    through its Infoscience record, when there is one). The profile is the
+    one the record was signed under. Doubtful profiles are not in the
+    clusters' lists, so they bring nothing.
     """
     from edi_pipeline.merge import authors  # setmatch is only needed by the author steps
 
@@ -180,16 +193,60 @@ def researcher_authorships(
     infoscience_owner = {f"sciper_{c['sciper']}": c["sciper"] for c in clusters}
     infoscience_owner.update({profile: c["sciper"] for c in clusters for profile in c["infoscience"]})
     openalex_owner = _openalex_author_ids(clusters)
-    rows: set[tuple[str, str, str]] = set()
+    rows: set[tuple[str, str, str, str]] = set()
     for publication in publications.values():
         for author in publication["authors"]:
-            sciper = infoscience_owner.get(authors.infoscience_profile_id(author))
-            if sciper:
-                rows.add((sciper, authors.INFOSCIENCE, publication["uuid"]))
+            profile = authors.infoscience_profile_id(author)
+            if profile in infoscience_owner:
+                rows.add((infoscience_owner[profile], authors.INFOSCIENCE, publication["uuid"], profile))
     for work in works.values():
         for authorship in work["authorships"]:
-            author_id = (authorship["author"]["id"] or "").rsplit("/", 1)[-1]
-            sciper = openalex_owner.get(author_id)
-            if sciper:
-                rows.add((sciper, authors.OPENALEX, work["id"]))
+            profile = (authorship["author"]["id"] or "").rsplit("/", 1)[-1]
+            if profile in openalex_owner:
+                rows.add((openalex_owner[profile], authors.OPENALEX, work["id"], profile))
     return sorted(rows)
+
+
+def implausible_profiles(
+    authorships: Iterable[tuple[str, str, str, str]],
+    works: dict[str, dict[str, Any]],
+    matched_works: Iterable[str],
+    years: int,
+    works_per_year: float = IMPLAUSIBLE_WORKS_PER_YEAR,
+    max_epfl_share: float = IMPLAUSIBLE_MAX_EPFL_SHARE,
+) -> dict[str, dict[str, Any]]:
+    """Step 5: the kept OpenAlex profiles whose works are not to be credited.
+
+    OpenAlex sometimes puts several people with a common name into one
+    author profile. A researcher rightly linked to such a profile, through
+    a publication they did sign, would get everybody's papers: a thousand in
+    four years. A profile is set aside when it holds `works_per_year` works
+    a year or more, over the `years` fetched, and fewer than `max_epfl_share`
+    of them are tied to EPFL: matched to an Infoscience record
+    (`matched_works`, OpenAlex work IDs), or signed by that author with an
+    EPFL affiliation.
+
+    The volume alone is not the test, nor the missing tie alone: a prolific
+    EPFL author has the tie, and a researcher who just arrived has few works
+    tied to EPFL but not that many works. A prolific author of another
+    institution who signed a few EPFL papers is set aside too: the list is
+    for review, not a verdict.
+
+    Returns {profile: {"sciper", "works", "tied"}}.
+    """
+    matched = set(matched_works)
+    counts: dict[str, dict[str, Any]] = {}
+    for sciper, source, record, profile in authorships:
+        if source != "openalex":
+            continue
+        entry = counts.setdefault(profile, {"sciper": sciper, "works": 0, "tied": 0})
+        entry["works"] += 1
+        signed_at_epfl = any(
+            authorship["is_epfl"] and (authorship["author"]["id"] or "").rsplit("/", 1)[-1] == profile
+            for authorship in works[record]["authorships"]
+        )
+        entry["tied"] += record in matched or signed_at_epfl
+    return {
+        profile: entry for profile, entry in counts.items()
+        if entry["works"] >= works_per_year * years and entry["tied"] < max_epfl_share * entry["works"]
+    }

@@ -53,6 +53,12 @@ JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
 # appear in a smaller one, and the researchers with a sciper (its
 # large_publication_authors): the collaboration papers otherwise take hours.
 LARGE_PUBLICATION_AUTHORS = 300
+# Step 5 does not credit the works of a kept OpenAlex profile that holds this many
+# works a year or more, on average over the years fetched, when fewer than this
+# share of them are tied to EPFL (also in Infoscience, or signed with an EPFL
+# affiliation): OpenAlex puts several people with a common name into one profile.
+IMPLAUSIBLE_WORKS_PER_YEAR = 25
+IMPLAUSIBLE_MAX_EPFL_SHARE = 0.10
 # A profile stays in a researcher's cluster if a chain of links of at least this
 # probability joins it to the sciper (merge/authors.py, kept_clusters).
 MIN_CLUSTER_LINK = 0.5
