@@ -220,6 +220,9 @@ def parse_publication(item: dict[str, Any]) -> dict[str, Any]:
     Infoscience team recommends for lab-level attribution. `written_at` is
     "EPFL" when the record is marked as written at EPFL, None otherwise
     (retrospective deposits) — captured, never filtered, at fetch time.
+    `entity_type` is "Publication", "Patent" or "Product", and `type` the
+    kind of publication ("text::journal::journal article::research article",
+    "text::preprint", "thesis::doctoral thesis", ...).
     """
     md = item.get("metadata", {})
     issued = _first(md, "dc.date.issued") or ""
@@ -236,6 +239,8 @@ def parse_publication(item: dict[str, Any]) -> dict[str, Any]:
         "url": _first(md, "dc.identifier.uri"),
         "last_modified": item.get("lastModified"),
         "written_at": _first(md, "epfl.writtenAt"),
+        "entity_type": _first(md, "dspace.entity.type"),
+        "type": _first(md, "dc.type"),
         "sponsorship": [str(e["value"]) for e in _values(md, "dc.description.sponsorship")],
         "authors": authors,
     }

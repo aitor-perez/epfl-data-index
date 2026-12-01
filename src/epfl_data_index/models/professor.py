@@ -15,6 +15,10 @@ class Professor(Document):
     class_acc: Optional[str] = None
     orcid: Optional[str] = None
     is_professor: bool = False
+    # False for a researcher who is in no current unit's member list: they
+    # have left EPFL (or, rarely, sit in a unit with no publication). None
+    # when not known.
+    at_epfl: Optional[bool] = None
 
     publications: list["NestedPublication"] = []
     units: list["ProfessorUnit"] = []

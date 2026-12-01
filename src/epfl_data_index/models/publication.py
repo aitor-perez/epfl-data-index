@@ -17,6 +17,9 @@ class Publication(Document):
     # Infoscience epfl.writtenAt: "EPFL" when written at EPFL, None for
     # retrospective deposits (kept, not filtered, at fetch time).
     written_at: Optional[str] = None
+    # Kind of publication: Infoscience's dc.type when the record is in
+    # Infoscience, OpenAlex's work type otherwise.
+    publication_type: Optional[str] = None
 
     authors: list["NestedProfessor"] = []
     units: list["NestedUnit"] = []

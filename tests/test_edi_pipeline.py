@@ -596,6 +596,55 @@ def test_step_5_sets_aside_openalex_profiles_holding_several_people():
     assert set(pipeline.implausible_profiles(rows, works, matched, years=2, max_epfl_share=0.2)) == {"A1", "A4"}
 
 
+def test_step_6_publication_records_and_documents():
+    from edi_pipeline import documents
+
+    def pub(uuid, title, kind="text::journal::journal article", entity="Publication", sponsorship=()):
+        return {"uuid": uuid, "title": title, "abstract": None, "doi": None, "year": 2025, "url": f"https://infoscience/{uuid}",
+                "written_at": "EPFL", "entity_type": entity, "type": kind, "sponsorship": list(sponsorship),
+                "authors": [{"name": "Bierlaire, Michel", "sciper": "1", "authority": None},
+                            {"name": "Smith, Jane", "sciper": None, "authority": None}]}
+
+    def work(wid, title, kind="article", abstract=None):
+        return {"openalex_id": wid, "title": title, "abstract": abstract, "doi": f"10.1/{wid.lower()}", "year": 2025,
+                "type": kind, "authors": [{"name": "Michel Bierlaire"}, {"name": "Jane Smith"}]}
+
+    publications = {p["uuid"]: p for p in (
+        pub("u1", "A study of choice models", sponsorship=["TRANSP-OR", "GONE"]),
+        pub("u2", "A patent", entity="Patent"),
+        pub("u3", "Early results on demand", kind="text::preprint"),
+    )}
+    url = "https://openalex.org/"
+    works = {url + w["openalex_id"]: w for w in (
+        work("W1", "A study of choice models", abstract="We study."),   # the same publication as u1
+        work("W2", "Early results on demand"),                          # the article of preprint u3
+        work("W3", "A dataset", kind="dataset"),
+        work("W4", "Something not yet published", kind="preprint"),
+    )}
+    rows = [("1", "infoscience", u, "sciper_1") for u in publications] + [("2", "openalex", w, "A9") for w in works]
+    records = documents.publication_records(publications, works, rows, [("u1", url + "W1")])
+    by_id = {r["id"]: r for r in records}
+    # The patent and the dataset are not indexed; the preprint u3 gives way to its article W2.
+    assert sorted(by_id) == ["W2", "W4", "u1"]
+    assert by_id["u1"]["openalex_url"] == url + "W1" and by_id["u1"]["abstract"] == "We study."
+    assert by_id["u1"]["scipers"] == {"1", "2"} and by_id["W2"]["scipers"] == {"1", "2"}
+    assert by_id["W4"]["is_preprint"]
+
+    names = documents.researcher_names(publications.values())
+    assert names == {"1": ("Michel", "Bierlaire")}
+    unit = {"acronym": "TRANSP-OR", "cf": "1234", "name": "Transport and Mobility Laboratory", "unit_path": ["EPFL", "ENAC", "IIC"],
+            "members": [{"sciper": "1", "position": "Professor"}, {"sciper": "7", "position": "Somebody else"}]}
+    pubs, professors, units = documents.build_documents(records, names, {"TRANSP-OR": unit, "GONE": None})
+    assert [p.id for p in pubs] == ["publication:W2", "publication:W4", "publication:u1"]
+    first = next(p for p in pubs if p.id == "publication:u1")
+    assert [u.cf for u in first.units] == ["1234"] and [a.sciper for a in first.authors] == ["1", "2"]
+    assert first.text == "A study of choice models. We study.. Authors: Michel Bierlaire, sciper 2"
+    michel, other = professors
+    assert (michel.name, michel.at_epfl, [u.role for u in michel.units]) == ("Michel Bierlaire", True, ["Professor"])
+    assert (other.sciper, other.at_epfl, len(other.publications)) == ("2", False, 3)
+    assert [(u.cf, [m.sciper for m in u.professors], len(u.publications)) for u in units] == [("1234", ["1"], 1)]
+
+
 # --- environment and judge ---------------------------------------------------
 
 def test_load_env_project_file_wins_over_shared_credentials(tmp_path, monkeypatch):

@@ -49,6 +49,13 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
 JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
+# What is indexed (step 6). Infoscience: the records of this entity type, so
+# not patents nor products. OpenAlex: these work types, for a work that has no
+# Infoscience record; a preprint is dropped when its published version is there.
+# listeprof indexed article, book and book-chapter when OpenAlex still called
+# reviews and conference papers "article".
+INDEXED_INFOSCIENCE_ENTITY = "Publication"
+INDEXED_OPENALEX_TYPES = frozenset({"article", "review", "conference-paper", "book", "book-chapter", "preprint"})
 # A table of verified (sciper, OpenAlex author) links, checked by hand: columns
 # `sciper` and `openalex_id` (others are ignored). Its links are certainties for
 # the author disambiguation. Not exhaustive, and not versioned (`data/`).

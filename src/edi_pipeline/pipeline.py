@@ -10,13 +10,18 @@
 """
 from __future__ import annotations
 
+import json
 import logging
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from typing import Any, Iterable
 
 from edi_pipeline.config import (
+    CACHE_DIR,
+    CACHE_MAX_AGE_DAYS,
     EPFL_OPENALEX_ID,
     IMPLAUSIBLE_MAX_EPFL_SHARE,
     IMPLAUSIBLE_WORKS_PER_YEAR,
@@ -28,6 +33,7 @@ from edi_pipeline.download import (
     download_openalex_epfl,
     window_years,
 )
+from edi_pipeline.fetch import units
 from edi_pipeline.fetch.infoscience import parse_publication
 from edi_pipeline.merge import publications as publication_matcher
 
@@ -250,3 +256,26 @@ def implausible_profiles(
         profile: entry for profile, entry in counts.items()
         if entry["works"] >= works_per_year * years and entry["tied"] < max_epfl_share * entry["works"]
     }
+
+
+def load_units(acronyms: Iterable[str], refresh: bool = False) -> dict[str, dict[str, Any] | None]:
+    """Step 6: the units of the given acronyms, {acronym: unit or None}, through a cache.
+
+    One request per unit, several minutes for all the sponsorship codes: the
+    answers are kept in `<cache_dir>/units/units.json` for
+    `CACHE_MAX_AGE_DAYS`, and only the acronyms it does not hold are looked
+    up. `refresh=True` looks them all up again.
+    """
+    path = Path(CACHE_DIR) / "units" / "units.json"
+    age = (time.time() - path.stat().st_mtime) / 86400 if path.exists() else None
+    known: dict[str, dict[str, Any] | None] = {}
+    if age is not None and age <= CACHE_MAX_AGE_DAYS and not refresh:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    wanted = sorted(set(acronyms))
+    missing = [acronym for acronym in wanted if acronym not in known]
+    if missing:
+        logger.info("units: looking up %d of %d acronyms", len(missing), len(wanted))
+        known.update(units.fetch_units(missing))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
+    return {acronym: known[acronym] for acronym in wanted}
