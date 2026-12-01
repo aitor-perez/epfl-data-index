@@ -22,7 +22,8 @@ works affiliated with EPFL, and OpenAlex works looked up by the DOIs of the
 Infoscience records that the EPFL-affiliated download does not contain.
 
 The works of the kept researchers' OpenAlex profiles (step 5) are cached the
-same way, per set of authors: see `download_openalex_by_authors`.
+same way, in parts that each cover a set of authors, so that only the authors
+new to a run are downloaded: see `download_openalex_by_authors`.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from edi_pipeline.config import CACHE_DIR, CACHE_MAX_AGE_DAYS
+from edi_pipeline.config import CACHE_DIR, CACHE_MAX_AGE_DAYS, LARGE_PUBLICATION_AUTHORS
 from edi_pipeline.fetch import infoscience, openalex
 
 logger = logging.getLogger(__name__)
@@ -164,21 +165,67 @@ def download_openalex_by_doi(
     return download_years("openalex_by_doi", fetch_range, **options)
 
 
-def download_openalex_by_authors(author_ids: Iterable[str], **options: Any) -> Iterator[dict[str, Any]]:
-    """Raw OpenAlex works of the given authors, with or without an EPFL affiliation, cached per year.
+def download_openalex_by_authors(
+    author_ids: Iterable[str],
+    years: Iterable[int] | None = None,
+    cache_dir: Path | str | None = None,
+    max_age_days: float | None = CACHE_MAX_AGE_DAYS,
+    refresh: bool = False,
+    today: date | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Raw OpenAlex works of the given authors, with or without an EPFL affiliation, cached.
 
     Step 5 of the pipeline: every work, in the window, of the OpenAlex
-    profiles kept for the researchers. The result depends on the set of
-    authors, so the cache is kept per set (`openalex_by_authors/<digest of
-    the IDs>/<year>.jsonl.gz`): a run with the same kept profiles reads it, a
-    run where one profile changed downloads again. A work signed by two of
-    the authors comes once per year file; callers keep one record per work
-    ID, as for the other downloads. See `download_years` for the options.
+    profiles kept for the researchers. The set of kept profiles changes a
+    little from one disambiguation run to the next, so the cache is made of
+    parts: `openalex_by_authors/<part>/` holds `authors.json`, the author IDs
+    the part was downloaded for, and one file per year. A run reads every
+    part that is complete and fresh for the years asked, and downloads, as a
+    new part, only the authors that none of them covers: a run where 1% of
+    the profiles changed fetches 1% of the authors.
+
+    So the result can hold works of authors that are not asked for (a part
+    downloaded for a profile since dropped): callers credit works by author,
+    which ignores them. A work signed by two authors, or present in two
+    parts, comes more than once: keep one record per work ID, as for the
+    other downloads. Works of LARGE_PUBLICATION_AUTHORS authors or more, the
+    limit the author disambiguation uses, come with their first 100 authors
+    only (see `fetch.openalex.fetch_works_by_authors`).
+
+    `years`, `max_age_days`, `refresh` and `today` are those of
+    `download_years`; `refresh=True` downloads every author again.
     """
+    today = today or date.today()
+    years = [y for y in (window_years(today=today) if years is None else years) if y <= today.year]
     ids = sorted({openalex._short_id(author_id) for author_id in author_ids if author_id})
-    digest = hashlib.sha1("\n".join(ids).encode()).hexdigest()[:12]
-    return download_years(
-        f"openalex_by_authors/{digest}",
-        lambda since, until: openalex.fetch_works_by_authors(ids, since, until=until),
-        **options,
-    )
+    root = Path(cache_dir or CACHE_DIR) / "openalex_by_authors"
+    options = dict(years=years, cache_dir=cache_dir, max_age_days=max_age_days, today=today)
+
+    def fetch(part_ids: list[str]) -> FetchRange:
+        return lambda since, until: openalex.fetch_works_by_authors(
+            part_ids, since, until=until, large_from=LARGE_PUBLICATION_AUTHORS)
+
+    def usable(part: Path) -> bool:
+        ages = [_cache_age_days(part / f"{year}.jsonl.gz") for year in years]
+        return (part / "authors.json").exists() and all(
+            age is not None and (max_age_days is None or age <= max_age_days) for age in ages)
+
+    covered: set[str] = set()
+    if not refresh and root.is_dir():
+        for part in sorted(path for path in root.iterdir() if path.is_dir()):
+            if not usable(part):
+                continue
+            part_ids = json.loads((part / "authors.json").read_text(encoding="utf-8"))
+            if covered.issuperset(part_ids) or not set(part_ids).intersection(ids):
+                continue
+            covered.update(part_ids)
+            yield from download_years(f"openalex_by_authors/{part.name}", fetch(part_ids), **options)
+
+    missing = [author_id for author_id in ids if author_id not in covered]
+    if missing:
+        digest = hashlib.sha1("\n".join(missing).encode()).hexdigest()[:12]
+        part = root / digest
+        part.mkdir(parents=True, exist_ok=True)
+        (part / "authors.json").write_text(json.dumps(missing), encoding="utf-8")
+        logger.info("openalex_by_authors: %d of %d authors not in the cache, part %s", len(missing), len(ids), digest)
+        yield from download_years(f"openalex_by_authors/{digest}", fetch(missing), refresh=refresh, **options)

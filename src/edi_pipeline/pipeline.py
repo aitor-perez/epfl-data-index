@@ -146,6 +146,10 @@ def load_researcher_works(
     in a researcher's publications from before they joined EPFL. Same years
     as the OpenAlex side of `load_sources` (from one year before `since`),
     through the per-year cache of `download_openalex_by_authors`.
+
+    Works of `config.LARGE_PUBLICATION_AUTHORS` authors or more come with
+    their first 100 authors: `researcher_authorships` credits such a work to
+    a researcher only if they are among those.
     """
     since = window_years()[0] if since is None else since
     years = range(since - 1, date.today().year + 1)
@@ -165,8 +169,10 @@ def researcher_authorships(
     An Infoscience publication counts for a researcher when one of its
     authors is the sciper or one of the cluster's other Infoscience
     profiles; an OpenAlex work when one of its authors is one of the
-    cluster's OpenAlex author IDs. Doubtful profiles are not in the
-    clusters' lists, so they bring nothing.
+    cluster's OpenAlex author IDs (of the first 100, for a work fetched in
+    step 5 with 300 authors or more: a collaboration paper is then credited
+    through its Infoscience record, when there is one). Doubtful profiles
+    are not in the clusters' lists, so they bring nothing.
     """
     from edi_pipeline.merge import authors  # setmatch is only needed by the author steps
 

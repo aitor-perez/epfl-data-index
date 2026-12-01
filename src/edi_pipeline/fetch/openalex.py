@@ -70,8 +70,14 @@ def complete_authorships(work: dict[str, Any]) -> dict[str, Any]:
     return work
 
 
-def _iter_works(filter_: str, max_records: int | None = None) -> Iterator[dict[str, Any]]:
-    """Yield every work matching `filter_` (cursor paging, complete author lists)."""
+def _iter_works(
+    filter_: str, max_records: int | None = None, complete: bool = True
+) -> Iterator[dict[str, Any]]:
+    """Yield every work matching `filter_` (cursor paging).
+
+    Author lists are completed (`complete_authorships`) unless `complete` is
+    False: a work then comes with at most its first AUTHORSHIP_CAP authors.
+    """
     cursor: str | None = "*"
     yielded = 0
     while cursor:
@@ -80,7 +86,7 @@ def _iter_works(filter_: str, max_records: int | None = None) -> Iterator[dict[s
             cursor=cursor, **{"per-page": OPENALEX_PER_PAGE},
         ))
         for work in data.get("results", []):
-            yield complete_authorships(work)
+            yield complete_authorships(work) if complete else work
             yielded += 1
             if max_records is not None and yielded >= max_records:
                 return
@@ -156,6 +162,7 @@ def fetch_works_by_authors(
     since: str,
     until: str | None = None,
     types: str | None = None,
+    large_from: int | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield every work since `since` involving any of the given OpenAlex authors, each work once.
 
@@ -168,6 +175,13 @@ def fetch_works_by_authors(
     query instead of 100. A work shared by authors of different batches is
     yielded only the first time. `types` is an OpenAlex type filter
     ("article|book"); None keeps all types.
+
+    `large_from`: a work with that many authors or more keeps the first
+    AUTHORSHIP_CAP authors OpenAlex lists, and is marked
+    `is_authors_truncated`. Completing a list costs one request per work, and
+    physicists of a kept cluster sign thousands of collaboration papers:
+    the full lists took hours to fetch and gigabytes to hold. None completes
+    every list.
     """
     ids = sorted({_short_id(openalex_id) for openalex_id in openalex_ids if openalex_id})
     dates = f"from_publication_date:{since},to_publication_date:{until or date.today().isoformat()}"
@@ -176,10 +190,20 @@ def fetch_works_by_authors(
         parts = ["author.id:" + "|".join(ids[start:start + OPENALEX_CHUNK_SIZE]), dates]
         if types:
             parts.append(f"type:{types}")
-        for work in _iter_works(",".join(parts)):
-            if work["id"] not in seen:
-                seen.add(work["id"])
-                yield work
+        if large_from is None:
+            queries = [(parts, True)]
+        else:
+            queries = [
+                (parts + [f"authors_count:<{large_from}"], True),
+                (parts + [f"authors_count:>{large_from - 1}"], False),
+            ]
+        for query, complete in queries:
+            for work in _iter_works(",".join(query), complete=complete):
+                if work["id"] not in seen:
+                    seen.add(work["id"])
+                    if not complete:
+                        work["is_authors_truncated"] = True
+                    yield work
     logger.info("openalex works by authors: %d authors, %d distinct works", len(ids), len(seen))
 
 

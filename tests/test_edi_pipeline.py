@@ -172,6 +172,31 @@ def test_works_by_authors_batches_and_dedups(monkeypatch):
     assert sorted(_w["id"].rsplit("/", 1)[-1] for _w in works) == ["W1", "W2", "W3"]
 
 
+def test_works_by_authors_keeps_large_works_with_their_first_authors(monkeypatch):
+    """With `large_from`, a work of that many authors or more is not fetched
+    again for its full author list; smaller ones still are."""
+    filters, completed = [], []
+
+    def fake_get_json(url, headers=None):
+        query = parse_qs(urlparse(url).query)["filter"][0]
+        filters.append(query)
+        name = "W-large" if "authors_count:>299" in query else "W-medium"
+        return {"results": [_work(name, 100)], "meta": {"next_cursor": None}}
+
+    def fake_fetch_work(work_id):
+        completed.append(work_id.rsplit("/", 1)[-1])
+        return _work("W-medium", 150)
+
+    monkeypatch.setattr(openalex, "get_json", fake_get_json)
+    monkeypatch.setattr(openalex, "fetch_work", fake_fetch_work)
+    works = {w["id"].rsplit("/", 1)[-1]: w for w in openalex.fetch_works_by_authors(
+        ["A1"], since="2024-01-01", large_from=300)}
+    assert [f.rsplit(",", 1)[-1] for f in filters] == ["authors_count:<300", "authors_count:>299"]
+    assert completed == ["W-medium"]
+    assert len(works["W-medium"]["authorships"]) == 150 and "is_authors_truncated" not in works["W-medium"]
+    assert len(works["W-large"]["authorships"]) == 100 and works["W-large"]["is_authors_truncated"]
+
+
 def test_publications_of():
     def pub(uuid, *authors):
         return {"uuid": uuid, "authors": [{"name": "n", "sciper": s, "authority": a} for s, a in authors]}
@@ -458,13 +483,41 @@ def test_orcid_map_falls_back_on_the_copy_of_the_last_answer(tmp_path, monkeypat
     assert orcid.fetch_orcid_map(tmp_path) == {"123456": "0000-0001"}  # the copy
 
 
+def test_works_by_authors_cache_only_downloads_the_new_authors(tmp_path, monkeypatch):
+    asked = []
+
+    def by_authors(ids, since, until=None, types=None, large_from=None):
+        asked.append(tuple(ids))
+        for author in ids:
+            yield _oa_work(f"W-{author}-{since[:4]}", [(author, "N", None, None)])
+
+    monkeypatch.setattr(download.openalex, "fetch_works_by_authors", by_authors)
+    year = date.today().year
+    get = lambda ids, **o: sorted({w["id"].rsplit("/", 1)[-1] for w in download.download_openalex_by_authors(
+        ids, years=[year], cache_dir=tmp_path, **o)})
+
+    assert get(["A1", "A2"]) == [f"W-A1-{year}", f"W-A2-{year}"]
+    assert asked == [("A1", "A2")]
+    # One profile dropped, one new: only the new one is downloaded; A2's works are still
+    # in the part read, for the caller to ignore.
+    assert get(["A1", "A3"]) == [f"W-A1-{year}", f"W-A2-{year}", f"W-A3-{year}"]
+    assert asked == [("A1", "A2"), ("A3",)]
+    # The same authors again: nothing is asked.
+    get(["A1", "A3"])
+    assert len(asked) == 2
+    # refresh downloads them all again.
+    get(["A1", "A3"], refresh=True)
+    assert asked[-1] == ("A1", "A3")
+
+
 def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeypatch):
     from edi_pipeline import download, pipeline
 
     asked = []
     this_year = date.today().year
 
-    def by_authors(ids, since, until=None, types=None):
+    def by_authors(ids, since, until=None, types=None, large_from=None):
+        assert large_from == 300
         asked.append((tuple(ids), since))
         if since.startswith(str(this_year)):
             yield _oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)])
