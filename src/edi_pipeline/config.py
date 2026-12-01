@@ -56,6 +56,16 @@ JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
 # reviews and conference papers "article".
 INDEXED_INFOSCIENCE_ENTITY = "Publication"
 INDEXED_OPENALEX_TYPES = frozenset({"article", "review", "conference-paper", "book", "book-chapter", "preprint"})
+# Units that list people for another reason than doing their research there: a
+# researcher is linked to one only through a publication that names it. The
+# directory gives units no type, so they are recognised by their acronym or
+# their place in the organisation:
+# - teaching units, whose acronym ends this way (a section's "Enseignement"):
+#   everyone who teaches in the section;
+# - doctoral programs, the units under this one: the doctoral students and
+#   their thesis directors.
+TEACHING_UNIT_SUFFIX = "-ENS"
+DOCTORAL_SCHOOL_ACRONYM = "EDOC"
 # A table of verified (sciper, OpenAlex author) links, checked by hand: columns
 # `sciper` and `openalex_id` (others are ignored). Its links are certainties for
 # the author disambiguation. Not exhaustive, and not versioned (`data/`).

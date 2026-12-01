@@ -646,6 +646,22 @@ def test_step_6_publication_records_and_documents():
     assert (michel.is_professor, other.is_professor) == (True, False)  # the head of a unit
     assert [(u.cf, [m.sciper for m in u.professors], len(u.publications)) for u in units] == [("1234", ["1"], 1)]
 
+    # A teaching unit lists everyone who teaches in the section: it is a researcher's unit
+    # only through a publication that names it. Being on its list still means being at EPFL.
+    teaching = {"acronym": "SAR-ENS", "cf": "9", "name": "SAR - Enseignement", "unit_path": [], "head": None,
+                "members": [{"sciper": "1", "position": "Professor"}, {"sciper": "2", "position": "Lecturer"}]}
+    by_id["W4"]["sponsorship"] = ["SAR-ENS"]   # signed by researcher 2 only
+    by_id["W4"]["scipers"] = {"2"}
+    _, professors, units = documents.build_documents(records, names, {"TRANSP-OR": unit, "SAR-ENS": teaching})
+    michel, other = professors
+    assert [u.cf for u in michel.units] == ["1234"] and [u.cf for u in other.units] == ["9"]
+    assert michel.at_epfl and other.at_epfl
+    assert [m.sciper for m in next(u for u in units if u.cf == "9").professors] == ["2"]
+    # The same for a doctoral program, recognised by its place under the doctoral school.
+    program = {**teaching, "acronym": "EDIC", "cf": "8", "name": "Doctoral program", "unit_path": ["EPFL", "ETU", "EDOC", "EDIC"]}
+    _, professors, _ = documents.build_documents(records, names, {"TRANSP-OR": unit, "EDIC": program})
+    assert [[u.cf for u in p.units] for p in professors] == [["1234"], []] and professors[1].at_epfl
+
 
 # --- environment and judge ---------------------------------------------------
 
