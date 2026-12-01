@@ -49,6 +49,10 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
 JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
+# A table of verified (sciper, OpenAlex author) links, checked by hand: columns
+# `sciper` and `openalex_id` (others are ignored). Its links are certainties for
+# the author disambiguation. Not exhaustive, and not versioned (`data/`).
+VERIFIED_LINKS_FILE = os.getenv("EDI_VERIFIED_LINKS_FILE", "data/sciper_openalex.csv")
 # From this many authors on, setmatch keeps of a publication only the authors who also
 # appear in a smaller one, and the researchers with a sciper (its
 # large_publication_authors): the collaboration papers otherwise take hours.

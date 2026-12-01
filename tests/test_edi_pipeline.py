@@ -401,6 +401,35 @@ def test_setmatch_frames_and_must_links():
     assert authors.orcid_must_links([work], {"123456": orcid}, scipers=[]).empty  # researcher not in the data
 
 
+def test_must_links_from_the_verified_table_and_orcid(tmp_path):
+    from edi_pipeline.merge import authors
+
+    table = tmp_path / "links.csv"
+    table.write_text(
+        "sciper,openalex_id,display_name\n"
+        "123456,https://openalex.org/A1,Michel Bierlaire\n"
+        "123456,A3,M. Bierlaire\n"       # not an author of the run
+        "999999,A2,Somebody\n"           # not a sciper of the run
+        "654321,A4,Other One\n", encoding="utf-8")
+    links = authors.read_verified_links(table)
+    assert links == [("123456", "A1"), ("123456", "A3"), ("654321", "A4"), ("999999", "A2")]
+    assert authors.read_verified_links(tmp_path / "absent.csv") == []
+
+    orcid = "0000-0001-2345-6789"
+    work = _oa_work("W1", [
+        ("A1", "Michel Bierlaire", None, None), ("A2", "Somebody", None, None),
+        ("A4", "Other One", f"https://orcid.org/{orcid}", orcid),
+    ])
+    scipers = ["123456", "654321"]
+    out = authors.must_links([work], scipers, verified_links=links)
+    assert out.values.tolist() == [
+        ["sciper_123456", "infoscience", "A1", "openalex"], ["sciper_654321", "infoscience", "A4", "openalex"],
+    ]
+    # ORCID gives A4 to the other sciper: two scipers for one author, so A4 is linked to nobody.
+    out = authors.must_links([work], scipers, {"123456": orcid}, links)
+    assert out.values.tolist() == [["sciper_123456", "infoscience", "A1", "openalex"]]
+
+
 def test_resolve_authors_keeps_sciper_anchored_clusters():
     from edi_pipeline.merge import authors
 

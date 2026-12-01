@@ -9,7 +9,8 @@ Steps 1 to 4 of the pipeline (AGENTS.md, *Planned pipeline*):
 1. Download both sources (as scripts/reconcile_publications.py does, same cache).
 2. Match the publications of the two sources.
 3. Disambiguate the authors with setmatch, on the Infoscience publications and the OpenAlex
-   works matched to them. ORCIDs shared by a sciper and an OpenAlex author are hard links.
+   works matched to them. ORCIDs shared by a sciper and an OpenAlex author are hard links,
+   and so are the links of the table of verified ones (data/sciper_openalex.csv, when there).
    Publications of 300 authors or more (config.LARGE_PUBLICATION_AUTHORS) count only for
    their authors who also appear in a smaller one, and for the researchers with a sciper.
    The LLM judge is asked when RCP is configured (RCP_BASE_URL), unless --no-judge: the
@@ -84,7 +85,8 @@ def main() -> None:
     started = time.time()
     result = authors.resolve_authors(
         list(publications.values()), matched_works, pairs,
-        orcid_by_sciper=fetch_orcid_map(), judge=judge, workers=args.workers, seed=42, **options,
+        orcid_by_sciper=fetch_orcid_map(), verified_links=authors.read_verified_links(),
+        judge=judge, workers=args.workers, seed=42, **options,
     )
     clusters = authors.kept_clusters(result.partition, result.pair_probabilities)
 
