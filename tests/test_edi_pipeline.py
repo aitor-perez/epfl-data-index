@@ -431,6 +431,65 @@ def test_kept_clusters_leave_out_the_profiles_setmatch_doubts():
     assert authors.kept_clusters(partition, pairs, min_link=0.1)[0]["openalex"] == ["A1", "A2", "A3"]
 
 
+def test_orcid_map_falls_back_on_the_copy_of_the_last_answer(tmp_path, monkeypatch):
+    from edi_pipeline.fetch import orcid
+
+    class _Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            if self.payload is None:
+                raise ValueError("not JSON")  # what a maintenance page gives
+            return self.payload
+
+    answers = iter([
+        None,                                                              # down, and no copy yet
+        {"123456": {"orcid": "0000-0001"}, "x": {"orcid": "no"}, "654321": {}},  # up
+        None,                                                              # down again
+    ])
+    monkeypatch.setattr(orcid.requests, "get", lambda *a, **k: _Response(next(answers)))
+    assert orcid.fetch_orcid_map(tmp_path) == {}
+    assert orcid.fetch_orcid_map(tmp_path) == {"123456": "0000-0001"}
+    assert (tmp_path / "orcid" / "export.json").exists()
+    assert orcid.fetch_orcid_map(tmp_path) == {"123456": "0000-0001"}  # the copy
+
+
+def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeypatch):
+    from edi_pipeline import download, pipeline
+
+    asked = []
+    this_year = date.today().year
+
+    def by_authors(ids, since, until=None, types=None):
+        asked.append((tuple(ids), since))
+        if since.startswith(str(this_year)):
+            yield _oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)])
+
+    monkeypatch.setattr(download.openalex, "fetch_works_by_authors", by_authors)
+    monkeypatch.setattr(download, "CACHE_DIR", str(tmp_path))
+    clusters = [
+        {"sciper": "123456", "infoscience": ["ext_Bierlaire_M"], "openalex": ["A1", "ext_M_Bierlaire"], "doubtful": []},
+        {"sciper": "654321", "infoscience": [], "openalex": [], "doubtful": ["openalex:A7"]},
+    ]
+    works = pipeline.load_researcher_works(clusters, since=this_year)
+    assert list(works) == ["https://openalex.org/W9"]
+    # Only real author IDs are asked about, one year earlier than `since` onwards, and the answer is cached.
+    assert {ids for ids, _ in asked} == {("A1",)}
+    assert [since for _, since in asked] == [f"{this_year - 1}-01-01", f"{this_year}-01-01"]
+    pipeline.load_researcher_works(clusters, since=this_year)
+    assert len(asked) == 2
+
+    publication = parse_publication(_item([{"value": "Bierlaire, M"}, {"value": "Other, A"}]))
+    work = pipeline.slim_work(_oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)]))
+    rows = pipeline.researcher_authorships(clusters, {publication["uuid"]: publication}, {work["id"]: work})
+    # The doubtful profile A7 brings nothing to the second researcher.
+    assert rows == [("123456", "infoscience", "pub-1"), ("123456", "openalex", work["id"])]
+
+
 # --- environment and judge ---------------------------------------------------
 
 def test_load_env_project_file_wins_over_shared_credentials(tmp_path, monkeypatch):

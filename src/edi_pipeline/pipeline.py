@@ -2,8 +2,11 @@
 
 1. `load_sources`: Infoscience publications and OpenAlex works of the window.
 2. `match_publications`: which records of the two sources are the same work.
-3. `resolve_researchers`: which author profiles are the same person, and the
-   clusters kept because they hold a sciper.
+3. and 4. are `merge.authors` (`resolve_authors`, `kept_clusters`): which
+   author profiles are the same person, and the clusters kept because they
+   hold a sciper.
+5. `load_researcher_works` and `researcher_authorships`: every work of the
+   kept profiles, and which researcher signed which record.
 """
 from __future__ import annotations
 
@@ -11,10 +14,11 @@ import logging
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from typing import Any
+from typing import Any, Iterable
 
 from edi_pipeline.download import (
     download_infoscience,
+    download_openalex_by_authors,
     download_openalex_by_doi,
     download_openalex_epfl,
     window_years,
@@ -115,3 +119,71 @@ def match_publications(
         publication_matcher.by_id(map(publication_matcher.infoscience_record, publications.values())),
         publication_matcher.by_id(map(publication_matcher.openalex_record, works.values())),
     )
+
+
+def _openalex_author_ids(clusters: Iterable[dict[str, Any]]) -> dict[str, str]:
+    """{OpenAlex author ID: sciper} over the kept clusters.
+
+    A cluster's OpenAlex profiles are author IDs ("A5012345678"), or names
+    for the authorships OpenAlex gave no author to ("ext_..."): those have no
+    works to fetch and are left out.
+    """
+    return {
+        profile: cluster["sciper"]
+        for cluster in clusters
+        for profile in cluster["openalex"]
+        if profile.startswith("A") and profile[1:].isdigit()
+    }
+
+
+def load_researcher_works(
+    clusters: Iterable[dict[str, Any]], since: int | None = None, refresh: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Step 5: every OpenAlex work of the kept profiles, by work ID, as `slim_work`.
+
+    `clusters` are `merge.authors.kept_clusters`. Unlike step 1, the works
+    need no EPFL affiliation and no Infoscience record: this is what brings
+    in a researcher's publications from before they joined EPFL. Same years
+    as the OpenAlex side of `load_sources` (from one year before `since`),
+    through the per-year cache of `download_openalex_by_authors`.
+    """
+    since = window_years()[0] if since is None else since
+    years = range(since - 1, date.today().year + 1)
+    works: dict[str, dict[str, Any]] = {}
+    for work in download_openalex_by_authors(_openalex_author_ids(clusters), years=years, refresh=refresh):
+        works.setdefault(work["id"], slim_work(work))
+    return works
+
+
+def researcher_authorships(
+    clusters: Iterable[dict[str, Any]],
+    publications: dict[str, dict[str, Any]],
+    works: dict[str, dict[str, Any]],
+) -> list[tuple[str, str, str]]:
+    """Step 5: (sciper, source, record ID) for every record a kept profile signed.
+
+    An Infoscience publication counts for a researcher when one of its
+    authors is the sciper or one of the cluster's other Infoscience
+    profiles; an OpenAlex work when one of its authors is one of the
+    cluster's OpenAlex author IDs. Doubtful profiles are not in the
+    clusters' lists, so they bring nothing.
+    """
+    from edi_pipeline.merge import authors  # setmatch is only needed by the author steps
+
+    clusters = list(clusters)
+    infoscience_owner = {f"sciper_{c['sciper']}": c["sciper"] for c in clusters}
+    infoscience_owner.update({profile: c["sciper"] for c in clusters for profile in c["infoscience"]})
+    openalex_owner = _openalex_author_ids(clusters)
+    rows: set[tuple[str, str, str]] = set()
+    for publication in publications.values():
+        for author in publication["authors"]:
+            sciper = infoscience_owner.get(authors.infoscience_profile_id(author))
+            if sciper:
+                rows.add((sciper, authors.INFOSCIENCE, publication["uuid"]))
+    for work in works.values():
+        for authorship in work["authorships"]:
+            author_id = (authorship["author"]["id"] or "").rsplit("/", 1)[-1]
+            sciper = openalex_owner.get(author_id)
+            if sciper:
+                rows.add((sciper, authors.OPENALEX, work["id"]))
+    return sorted(rows)

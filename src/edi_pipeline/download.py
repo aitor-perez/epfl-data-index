@@ -21,12 +21,13 @@ Three sources are downloaded this way: Infoscience publications, OpenAlex
 works affiliated with EPFL, and OpenAlex works looked up by the DOIs of the
 Infoscience records that the EPFL-affiliated download does not contain.
 
-Not cached: `fetch.openalex.fetch_works_by_authors`, whose result depends on
-the set of authors of each run rather than on a year.
+The works of the kept researchers' OpenAlex profiles (step 5) are cached the
+same way, per set of authors: see `download_openalex_by_authors`.
 """
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -161,3 +162,23 @@ def download_openalex_by_doi(
 
     options.setdefault("years", sorted(dois_by_year))
     return download_years("openalex_by_doi", fetch_range, **options)
+
+
+def download_openalex_by_authors(author_ids: Iterable[str], **options: Any) -> Iterator[dict[str, Any]]:
+    """Raw OpenAlex works of the given authors, with or without an EPFL affiliation, cached per year.
+
+    Step 5 of the pipeline: every work, in the window, of the OpenAlex
+    profiles kept for the researchers. The result depends on the set of
+    authors, so the cache is kept per set (`openalex_by_authors/<digest of
+    the IDs>/<year>.jsonl.gz`): a run with the same kept profiles reads it, a
+    run where one profile changed downloads again. A work signed by two of
+    the authors comes once per year file; callers keep one record per work
+    ID, as for the other downloads. See `download_years` for the options.
+    """
+    ids = sorted({openalex._short_id(author_id) for author_id in author_ids if author_id})
+    digest = hashlib.sha1("\n".join(ids).encode()).hexdigest()[:12]
+    return download_years(
+        f"openalex_by_authors/{digest}",
+        lambda since, until: openalex.fetch_works_by_authors(ids, since, until=until),
+        **options,
+    )
