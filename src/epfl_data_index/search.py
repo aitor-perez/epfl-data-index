@@ -26,7 +26,7 @@ def embed(texts: list[str]) -> list[list[float]]:
     client = get_client()
     response = client.plugins.ml.predict(
         algorithm_name="text_embedding",
-        model_id=CONFIG["EDI_OPENSEARCH_EMBEDDING_MODEL_ID"],
+        model_id=CONFIG["OPENSEARCH_EMBEDDING_MODEL_ID"],
         body={
             "text_docs": texts,
             "target_response": ["sentence_embedding"]
@@ -57,7 +57,7 @@ def fetch_all(
     """
     client = get_client()
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["EDI_OPENSEARCH_INDEX_NAME"]
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
 
     if type:
         query = {"terms": {"type": type}}
@@ -139,7 +139,7 @@ def search(
         query = [query]
 
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["EDI_OPENSEARCH_INDEX_NAME"]
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
 
     body = {
         "_source": _source_filter(include_text, include_embeddings),
@@ -151,7 +151,7 @@ def search(
                         "neural": {
                             "embedding": {
                                 "query_text": q,
-                                "model_id": CONFIG["EDI_OPENSEARCH_EMBEDDING_MODEL_ID"],
+                                "model_id": CONFIG["OPENSEARCH_EMBEDDING_MODEL_ID"],
                                 "k": size,
                             }
                         }
@@ -188,7 +188,7 @@ def knn(
     """
     client = get_client()
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["EDI_OPENSEARCH_INDEX_NAME"]
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
 
     # Fetch the embedding of the reference document
     source = client.get(index=index_name, id=id, _source_includes=["embedding"])

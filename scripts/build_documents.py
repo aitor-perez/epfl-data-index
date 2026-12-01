@@ -1,6 +1,6 @@
 """Build the index documents from the pipeline's results, and index them when asked.
 
-    python scripts/build_documents.py [--since 2016] [--data data] [--index NAME]
+    python scripts/build_documents.py [--since 2016] [--data data] [--index [NAME]]
 
 Step 6 of the pipeline (AGENTS.md, *Planned pipeline*), after
 scripts/fetch_researcher_works.py:
@@ -14,8 +14,9 @@ scripts/fetch_researcher_works.py:
    Infoscience gives them, and a researcher in no current unit is marked as not at EPFL.
 
 Output, in <data>/documents/: publications.jsonl, professors.jsonl, units.jsonl, one
-document per line. With --index NAME, the index NAME is created again from
-index-config.json (deleting it if it exists) and the documents are indexed in it.
+document per line. With --index, the publications, professors and units of the index
+(NAME, or the default one, OPENSEARCH_INDEX_NAME) are replaced by these documents;
+its other documents (grants, EU calls) stay. The index must exist.
 """
 import argparse
 import csv
@@ -40,7 +41,9 @@ def main() -> None:
     parser.add_argument("--since", type=int, default=window_years()[0],
                         help="first Infoscience year, as given to the earlier steps; default: the pipeline's window")
     parser.add_argument("--data", type=Path, default=Path("data"), help="folder of the earlier steps' results")
-    parser.add_argument("--index", metavar="NAME", help="create this index again and index the documents in it")
+    parser.add_argument("--index", metavar="NAME", nargs="?", const="",
+                        help="replace the index's publications, professors and units by these documents "
+                             "(default index when no name is given)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -80,12 +83,14 @@ def main() -> None:
     print(f"{len(unit_docs)} units -> {out_dir / 'units.jsonl'} "
           f"({sum(unit is None for unit in units.values())} of {len(units)} sponsorship codes are no current unit)")
 
-    if args.index:
-        from epfl_data_index.index import create_index, index_documents
+    if args.index is not None:
+        from epfl_data_index.index import delete_documents, index_documents
 
-        create_index(args.index)
-        index_documents([*publication_docs, *professors, *unit_docs], index_name=args.index)
-        print(f"indexed in {args.index}")
+        name = args.index or None  # None: the default index
+        deleted = delete_documents(["publication", "professor", "unit"], index_name=name)
+        index_documents([*publication_docs, *professors, *unit_docs], index_name=name)
+        print(f"index {name or 'default'}: {deleted} documents replaced by "
+              f"{len(publication_docs) + len(professors) + len(unit_docs)}")
 
 
 if __name__ == "__main__":

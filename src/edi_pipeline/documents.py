@@ -167,8 +167,9 @@ def build_documents(
     percent, sit in a unit that sponsors no publication.
 
     Every researcher with a kept publication gets a document of type
-    "professor"; who is a professor is not known here (`is_professor` stays
-    False).
+    "professor". `is_professor` is true for the head of one of the units:
+    the units are those that sponsor publications, research units, whose
+    heads are professors; a professor who heads no such unit is missed.
     """
     records = sorted(records, key=lambda r: (-(r["year"] or 0), r["id"]))
     orcid_by_sciper = orcid_by_sciper or {}
@@ -191,6 +192,7 @@ def build_documents(
             title=record["title"], year=record["year"], doi=record["doi"],
         )
 
+    heads = {unit["head"]["sciper"] for unit in current.values() if (unit.get("head") or {}).get("sciper")}
     membership: dict[str, list[tuple[dict[str, Any], str | None]]] = defaultdict(list)
     for unit in current.values():
         for member in unit.get("members") or []:
@@ -241,7 +243,8 @@ def build_documents(
         professors.append(Professor(
             id=f"professor:{sciper}", name=full, text="\n".join(text), sciper=sciper,
             firstname=first or None, lastname=last, orcid=orcid_by_sciper.get(sciper),
-            at_epfl=bool(own_units), units=own_units, publications=own_publications,
+            is_professor=sciper in heads, at_epfl=bool(own_units),
+            units=own_units, publications=own_publications,
         ))
 
     unit_documents: list[Unit] = []

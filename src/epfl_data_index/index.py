@@ -21,7 +21,7 @@ def create_index(index_name: Optional[str] = None):
 
     WARNING: This deletes the index if it already exists.
     """
-    index_name = index_name or CONFIG["EDI_OPENSEARCH_INDEX_NAME"]
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
     client = get_client()
     if client.indices.exists(index=index_name):
         client.indices.delete(index=index_name)
@@ -33,13 +33,30 @@ def create_index(index_name: Optional[str] = None):
     logger.info(f"Created index: {index_name}")
 
 
+def delete_documents(types: list[str], index_name: Optional[str] = None) -> int:
+    """Delete every document of the given types from the index; returns how many.
+
+    For replacing one kind of content (the publications, professors and
+    units of a pipeline run) while the others (grants, EU calls) stay.
+    """
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    response = get_client().delete_by_query(
+        index=index_name,
+        body={"query": {"terms": {"type": types}}},
+        refresh=True,
+        request_timeout=600,
+    )
+    logger.info(f"Deleted {response['deleted']} documents of types {types} from {index_name}.")
+    return response["deleted"]
+
+
 def index_documents(docs: list[Document], index_name: Optional[str] = None) -> None:
     """Index a list of Pydantic Document models in bulk.
 
     Documents must have `id`, `type`, `name` and `text` set. `created` and
     `updated` timestamps are always set by this function.
     """
-    index_name = index_name or CONFIG["EDI_OPENSEARCH_INDEX_NAME"]
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
 
     now = datetime.now(timezone.utc).isoformat()
 

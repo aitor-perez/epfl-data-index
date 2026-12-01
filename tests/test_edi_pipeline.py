@@ -633,6 +633,7 @@ def test_step_6_publication_records_and_documents():
     names = documents.researcher_names(publications.values())
     assert names == {"1": ("Michel", "Bierlaire")}
     unit = {"acronym": "TRANSP-OR", "cf": "1234", "name": "Transport and Mobility Laboratory", "unit_path": ["EPFL", "ENAC", "IIC"],
+            "head": {"sciper": "1", "firstname": "Michel", "lastname": "Bierlaire", "email": None},
             "members": [{"sciper": "1", "position": "Professor"}, {"sciper": "7", "position": "Somebody else"}]}
     pubs, professors, units = documents.build_documents(records, names, {"TRANSP-OR": unit, "GONE": None})
     assert [p.id for p in pubs] == ["publication:W2", "publication:W4", "publication:u1"]
@@ -642,6 +643,7 @@ def test_step_6_publication_records_and_documents():
     michel, other = professors
     assert (michel.name, michel.at_epfl, [u.role for u in michel.units]) == ("Michel Bierlaire", True, ["Professor"])
     assert (other.sciper, other.at_epfl, len(other.publications)) == ("2", False, 3)
+    assert (michel.is_professor, other.is_professor) == (True, False)  # the head of a unit
     assert [(u.cf, [m.sciper for m in u.professors], len(u.publications)) for u in units] == [("1234", ["1"], 1)]
 
 

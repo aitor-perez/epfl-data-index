@@ -62,7 +62,7 @@ orgs = [
 edi.index_documents(orgs)
 ```
 
-All search and index functions accept an optional `index_name` argument. If omitted, they default to the value of `EDI_OPENSEARCH_INDEX_NAME` (see below).
+All search and index functions accept an optional `index_name` argument. If omitted, they default to the value of `OPENSEARCH_INDEX_NAME` (see below).
 
 ## Setup
 
@@ -103,18 +103,18 @@ pip install -e ".[test]"
 Create a `.env` file in the project root:
 
 ```env
-EDI_OPENSEARCH_HOST=your_host
-EDI_OPENSEARCH_PORT=9200
-EDI_OPENSEARCH_USER=your_user
-EDI_OPENSEARCH_PASSWORD=your_password
+OPENSEARCH_HOST=your_host
+OPENSEARCH_PORT=9200
+OPENSEARCH_USER=your_user
+OPENSEARCH_PASSWORD=your_password
 ```
 
 Optional variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EDI_OPENSEARCH_EMBEDDING_MODEL_ID` | `77D-56ABnEX0QP_uqWw7` | OpenSearch text-embedding model ID. |
-| `EDI_OPENSEARCH_INDEX_NAME` | `shared_test_260928` | Default index name used when `index_name` is not passed explicitly. |
+| `OPENSEARCH_EMBEDDING_MODEL_ID` | `77D-56ABnEX0QP_uqWw7` | OpenSearch text-embedding model ID. |
+| `OPENSEARCH_INDEX_NAME` | `shared_test_260928` | Default index name used when `index_name` is not passed explicitly. |
 
 ## Reindex core documents
 
