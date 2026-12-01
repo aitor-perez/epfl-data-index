@@ -1,4 +1,5 @@
 import logging
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -14,6 +15,10 @@ from epfl_data_index.models import Document
 logger = logging.getLogger(__name__)
 
 INDEX_CONFIG_PATH = Path(__file__).resolve().parents[2] / "index-config.json"
+
+# Failed documents after which an indexing run is stopped: more than a busy
+# cluster explains, so something is wrong with the documents or the cluster.
+MAX_FAILURES = 100
 
 
 def create_index(index_name: Optional[str] = None):
@@ -73,17 +78,44 @@ def index_documents(docs: list[Document], index_name: Optional[str] = None) -> N
     # prediction request, and the remote gateway counts requests (not texts)
     # against max_parallel_requests. Keep chunk_size aligned with the
     # pipeline's batch_size so each chunk maps to exactly one inference call.
-    bulk = helpers.parallel_bulk(
-        get_client(),
-        actions,
-        thread_count=5,
-        chunk_size=32,
-        request_timeout=300,
-    )
+    # A failure must not be raised from inside the loop: `parallel_bulk` then
+    # waits forever for its thread pool, and the error is never shown. So a
+    # failed document is logged when it fails, and the run goes on; once
+    # there are MAX_FAILURES of them the feed of documents is cut, which
+    # ends the loop within the chunks already sent. A few failures are
+    # usually a busy cluster: those documents are sent once more at the end.
+    stop = threading.Event()
 
-    # Need to consume the generator for calls to run
-    for ok, info in bulk:
+    def feed():
+        for action in actions:
+            if stop.is_set():
+                return
+            yield action
+
+    def send(batch):
+        return helpers.parallel_bulk(
+            get_client(), batch, thread_count=5, chunk_size=32, request_timeout=300,
+            raise_on_error=False, raise_on_exception=False,
+        )
+
+    failures = []
+    for ok, info in send(feed()):
         if not ok:
-            raise Exception(f"Indexing failed: {info}")
+            failures.append(info)
+            logger.warning(f"Indexing failed for a document ({len(failures)} so far): {str(info)[:500]}")
+            if len(failures) >= MAX_FAILURES:
+                stop.set()
+    if stop.is_set():
+        raise RuntimeError(
+            f"Indexing stopped after {len(failures)} failures; the first: {str(failures[0])[:1000]}"
+        )
+    if failures:
+        failed = {next(iter(info.values())).get("_id") for info in failures}
+        logger.warning(f"Sending {len(failed)} failed documents once more.")
+        again = [info for ok, info in send(a for a in actions if a["_id"] in failed) if not ok]
+        if again:
+            raise RuntimeError(
+                f"Indexing failed twice for {len(again)} of {len(docs)} documents; the first: {str(again[0])[:1000]}"
+            )
 
     logger.info(f"Indexed {len(docs)} documents.")
