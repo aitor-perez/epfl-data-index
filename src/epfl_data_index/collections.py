@@ -55,8 +55,13 @@ def create_collection(name: str) -> None:
 
 
 def add_documents(name: str, documents: list[Document]) -> None:
-    """Add documents to a collection; a document whose ID is already in it is replaced."""
-    index_documents(documents, index_name=_index_of(name))
+    """Add documents to a collection; a document whose ID is already in it is replaced.
+
+    The documents can be searched as soon as this returns.
+    """
+    index = _index_of(name)
+    index_documents(documents, index_name=index)
+    get_client().indices.refresh(index=index)
 
 
 def delete_collection(name: str) -> None:

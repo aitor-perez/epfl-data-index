@@ -87,7 +87,7 @@ A publication's units and its authors' units are two different things: where the
 
 ## Search
 
-All three functions take `type` (one type or a list) and return a list of dicts, or a pandas DataFrame with `as_dataframe=True`.
+`search`, `knn` and `fetch_all` take `type` (one type or a list) and return a list of dicts, or a pandas DataFrame with `as_dataframe=True`. [`examples/usage.py`](examples/usage.py) runs the typical uses end to end: experts on a topic, what is close to a lab or an EU call, EPFL's output on a topic, your own documents.
 
 **By topic.** The closest documents, best first, each with a `_score`:
 
@@ -103,6 +103,12 @@ edi.search(["battery recycling", "lithium recovery"], type="publication", size=2
 edi.knn("eu_call:HORIZON-CID-2026-01-01", type="professor", size=20)
 # Publications close to a lab's work
 edi.knn("unit:634", type="publication", size=10)
+```
+
+**One document by its ID:**
+
+```python
+edi.get("professor:105292")   # None when there is no such document
 ```
 
 **Everything of a type**, to filter and count yourself:

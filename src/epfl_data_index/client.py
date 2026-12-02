@@ -10,4 +10,6 @@ def get_client():
         use_ssl=True,
         verify_certs=False,
         ssl_show_warn=False,
+        # A search embeds its query with a model the cluster calls, which can take a while when it is busy.
+        timeout=60,
     )

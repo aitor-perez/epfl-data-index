@@ -1,4 +1,4 @@
-"""Search functions of the client: `search`, `knn`, `fetch_all`, `embed`.
+"""Search functions of the client: `search`, `knn`, `get`, `fetch_all`, `embed`.
 
 Common options of the first three:
 
@@ -66,6 +66,21 @@ def embed(texts: list[str]) -> list[list[float]]:
         results.append(r["output"][0]["data"])
 
     return results
+
+
+def get(
+    id: str,
+    include_text: bool = False,
+    include_embeddings: bool = False,
+    index_name: Optional[str] = None,
+) -> Optional[dict]:
+    """The document of this ID ("professor:105292", "unit:634"), or None when there is none."""
+    hits = get_client().search(index=_everything(index_name), body={
+        "_source": _source_filter(include_text, include_embeddings),
+        "query": {"ids": {"values": [id]}},
+        "size": 1,
+    })["hits"]["hits"]
+    return hits[0]["_source"] if hits else None
 
 
 def fetch_all(
@@ -160,6 +175,10 @@ def search(
     type = _normalize_doc_type(type)
     index_name = _everything(index_name)
 
+    # The type is filtered inside the vector search: the `size` closest documents *of that
+    # type*. Filtered afterwards, the closest documents of any type are picked first, and a
+    # type that is not among them comes back with unrelated documents.
+    type_filter = {"filter": {"terms": {"type": type}}} if type else {}
     body = {
         "_source": _source_filter(include_text, include_embeddings),
         "size": size,
@@ -172,6 +191,7 @@ def search(
                                 "query_text": q,
                                 "model_id": CONFIG["OPENSEARCH_EMBEDDING_MODEL_ID"],
                                 "k": size,
+                                **type_filter,
                             }
                         }
                     }
@@ -180,9 +200,6 @@ def search(
             }
         },
     }
-
-    if type:
-        body["query"]["bool"]["filter"] = [{"terms": {"type": type}}]
 
     response = client.search(index=index_name, body=body)
     return _results(response["hits"]["hits"], True, as_dataframe)
@@ -214,28 +231,15 @@ def knn(
     if not embedding:
         raise ValueError(f"Document {id} has no embedding")
 
-    # Optionally restrict to specific document types
-    filter_clauses = []
+    # The reference document is left out, and the type restricted, inside the vector search:
+    # the `size` closest among the documents that qualify (see `search`).
+    among = {"must_not": [{"ids": {"values": [id]}}]}
     if type:
-        filter_clauses.append({"terms": {"type": type}})
-
+        among["filter"] = [{"terms": {"type": type}}]
     body = {
         "_source": _source_filter(include_text, include_embeddings),
         "size": size,
-        "query": {
-            "bool": {
-                "must": {
-                    "knn": {
-                        "embedding": {
-                            "vector": embedding,
-                            "k": size,
-                        }
-                    }
-                },
-                "must_not": {"term": {"_id": id}},
-                "filter": filter_clauses,
-            }
-        },
+        "query": {"knn": {"embedding": {"vector": embedding, "k": size, "filter": {"bool": among}}}},
     }
 
     response = client.search(index=index_name, body=body)

@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from epfl_data_index.search import _normalize_doc_type, fetch_all, knn, search
+from epfl_data_index.search import _normalize_doc_type, fetch_all, get, knn, search
 
 
 # What the lookup of knn's reference document answers.
@@ -28,11 +28,12 @@ def test_knn_query_building():
     body = call_args.kwargs["body"]
 
     assert body["size"] == 10
-    assert body["query"]["bool"]["must"]["knn"]["embedding"]["vector"] == [0.1, 0.2, 0.3]
-    assert body["query"]["bool"]["must"]["knn"]["embedding"]["k"] == 10
-
-    assert body["query"]["bool"]["must_not"] == {"term": {"_id": "unit:123"}}
-    assert {"terms": {"type": ["publication"]}} in body["query"]["bool"]["filter"]
+    knn_clause = body["query"]["knn"]["embedding"]
+    assert knn_clause["vector"] == [0.1, 0.2, 0.3]
+    assert knn_clause["k"] == 10
+    # the reference document is left out and the type restricted inside the vector search
+    assert knn_clause["filter"] == {"bool": {
+        "must_not": [{"ids": {"values": ["unit:123"]}}], "filter": [{"terms": {"type": ["publication"]}}]}}
     assert results == [{"id": "2", "_score": 0.85}]
 
 
@@ -96,7 +97,7 @@ def test_search_query_building():
     assert results == [{"id": "1", "_score": 0.9}]
 
     assert body["size"] == 5
-    assert body["query"]["bool"]["filter"] == [{"terms": {"type": ["publication"]}}]
+    assert "filter" not in body["query"]["bool"]  # the type is filtered inside each vector search
 
     neural_clauses = body["query"]["bool"]["should"]
     assert len(neural_clauses) == 2
@@ -105,6 +106,7 @@ def test_search_query_building():
     for clause in neural_clauses:
         assert clause["neural"]["embedding"]["model_id"] == "test-model"
         assert clause["neural"]["embedding"]["k"] == 5
+        assert clause["neural"]["embedding"]["filter"] == {"terms": {"type": ["publication"]}}
 
 
 def test_search_excludes_text_and_embeddings_by_default():
@@ -206,3 +208,16 @@ def test_results_as_a_dataframe():
         frame = search("solar cells", as_dataframe=True)
 
     assert frame.to_dict("records") == [{"id": "publication:1", "_score": 0.7}]
+
+
+def test_get_a_document_by_its_id():
+    mock_client = MagicMock()
+    mock_client.search.side_effect = [{"hits": {"hits": [{"_id": "unit:634", "_source": {"id": "unit:634"}}]}}, {"hits": {"hits": []}}]
+
+    with patch("epfl_data_index.search.get_client", return_value=mock_client):
+        assert get("unit:634", index_name="core") == {"id": "unit:634"}
+        assert get("unit:none", index_name="core") is None
+
+    call = mock_client.search.call_args_list[0].kwargs
+    assert call["index"] == "core,core-*" and call["body"]["query"] == {"ids": {"values": ["unit:634"]}}
+    assert call["body"]["_source"] == {"excludes": ["text", "embedding"]}

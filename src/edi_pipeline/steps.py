@@ -263,6 +263,18 @@ def index(data: Path = Path("data"), index_name: str | None = None) -> None:
     """
     from epfl_data_index.index import delete_documents, index_documents
     from epfl_data_index.models import Professor, Publication, Unit
+    from epfl_data_index.search import embed
+
+    # Indexing embeds every document with a model the cluster shares with other users. When
+    # that model is saturated the requests time out, and the index would be left emptied and
+    # half filled: check that it answers before deleting anything.
+    started = time.time()
+    try:
+        embed(["Is the embedding model answering?"])
+    except Exception as error:
+        raise RuntimeError(f"The embedding model does not answer ({error}): nothing was deleted or indexed. "
+                           "Run `edi-pipeline index` again later; the documents are on disk.") from error
+    print(f"embedding model: answers in {time.time() - started:.1f} s")
 
     docs = []
     for name, model in zip(DOCUMENT_FILES, (Publication, Professor, Unit)):

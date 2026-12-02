@@ -883,3 +883,21 @@ def test_titles_and_abstracts_become_plain_text():
     assert clean_text('<mml:math display="inline"><mml:mi>x</mml:mi></mml:math> at 6.6 &lt; z &lt; 7') == "x at 6.6 < z < 7"
     assert clean_text("p < 0.05 and a <b") == "p < 0.05 and a <b"   # a bare "<" is no tag
     assert clean_text(None) is None and clean_text("") == ""
+
+
+def test_nothing_is_deleted_when_the_embedding_model_does_not_answer(tmp_path, monkeypatch):
+    import importlib
+
+    from edi_pipeline import steps
+    from epfl_data_index import index
+    search = importlib.import_module("epfl_data_index.search")  # the package also exports a function of that name
+
+    def no_answer(texts):
+        raise TimeoutError("read timed out")
+
+    deleted = []
+    monkeypatch.setattr(search, "embed", no_answer)
+    monkeypatch.setattr(index, "delete_documents", lambda *a, **k: deleted.append(a))
+    with pytest.raises(RuntimeError, match="nothing was deleted"):
+        steps.index(tmp_path)
+    assert not deleted

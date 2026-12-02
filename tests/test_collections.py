@@ -36,9 +36,12 @@ def test_a_name_that_could_reach_another_index_is_refused(name):
 
 def test_documents_are_added_to_the_collection_and_collections_are_listed():
     docs = [Document(id="thing:1", type="thing", name="A thing", text="A thing, described.")]
-    with patch("epfl_data_index.collections.index_documents") as index_documents:
+    client = MagicMock()
+    with patch("epfl_data_index.collections.index_documents") as index_documents, \
+            patch("epfl_data_index.collections.get_client", return_value=client):
         add_documents("mine", docs)
     index_documents.assert_called_once_with(docs, index_name=f"{CORE}-mine")
+    client.indices.refresh.assert_called_once_with(index=f"{CORE}-mine")   # searchable on return
 
     client = MagicMock()
     client.indices.get.return_value = {f"{CORE}-mine": {}, f"{CORE}-calls": {}}
