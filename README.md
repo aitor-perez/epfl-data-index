@@ -116,12 +116,15 @@ Optional variables:
 | `OPENSEARCH_EMBEDDING_MODEL_ID` | `77D-56ABnEX0QP_uqWw7` | OpenSearch text-embedding model ID. |
 | `OPENSEARCH_INDEX_NAME` | `shared_test_260928` | Default index name used when `index_name` is not passed explicitly. |
 
-## Reindex core documents
+## Rebuild the publications, researchers and units
 
-To recreate the index and reload publications, professors, and units from the internal EPFL API:
+The pipeline (`edi_pipeline`) builds them from Infoscience, OpenAlex and EPFL's directory.
+It needs the `pipeline` extra and `setmatch`:
 
 ```bash
-python scripts/reindex.py
+pip install -e ".[pipeline]" -e ../setmatch
+edi-pipeline run --index      # resolve, works, documents, then replace them in the index
+edi-pipeline --help           # the steps one by one
 ```
 
 ## Running tests

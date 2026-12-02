@@ -774,3 +774,27 @@ def test_load_sources_and_match(monkeypatch):
     assert sorted((p["id"], w["id"]) for p, w, *_ in matches) == [
         ("p1", "https://openalex.org/W1"), ("p2", "https://openalex.org/W2")]
     assert duplicates == []
+
+
+# --- the edi-pipeline command ---
+
+def test_cli_passes_its_arguments_to_the_steps(monkeypatch):
+    from pathlib import Path
+
+    from edi_pipeline import cli, steps
+
+    calls = []
+    monkeypatch.setattr(cli, "load_env", lambda: None)
+    for name in ("resolve", "index", "run"):
+        monkeypatch.setattr(steps, name, lambda *args, _name=name, **options: calls.append((_name, args, options)))
+
+    cli.main(["resolve", "--since", "2024", "--no-judge", "--batches", "3"])
+    cli.main(["index", "--name", "trial"])
+    cli.main(["run", "--index"])
+
+    judge = {"batches": None, "batch_size": None, "workers": 8}
+    assert calls == [
+        ("resolve", (2024, Path("data"), False), {**judge, "judge": False, "batches": 3}),
+        ("index", (Path("data"), "trial"), {}),
+        ("run", (None, Path("data"), False), {**judge, "judge": True, "to_index": True, "index_name": None}),
+    ]

@@ -5,9 +5,9 @@ This finds the Infoscience records and the OpenAlex works that describe the same
 ## How it works
 
 ```bash
-python scripts/reconcile_publications.py               # download and match, results into data/
-python scripts/reconcile_publications.py --since 2024  # a shorter window (OpenAlex then starts in 2023)
-python scripts/reconcile_publications.py --refresh     # download every year again, ignoring the cache
+edi-pipeline match               # download and match, results into data/
+edi-pipeline match --since 2024  # a shorter window (OpenAlex then starts in 2023)
+edi-pipeline match --refresh     # download every year again, ignoring the cache
 ```
 
 - **Download.** It uses `fetch.infoscience` and `fetch.openalex.fetch_epfl_works`:
