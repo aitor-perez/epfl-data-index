@@ -43,16 +43,27 @@ def delete_documents(types: list[str], index_name: Optional[str] = None) -> int:
 
     For replacing one kind of content (the publications, professors and
     units of a pipeline run) while the others (grants, EU calls) stay.
+
+    The number is counted in the index before and after, not read from the
+    answer: the cluster's gateway can answer 502 to a deletion that goes
+    through, and the client's second try then finds nothing left and says 0.
+    Raises if documents of these types are still there.
     """
     index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
-    response = get_client().delete_by_query(
-        index=index_name,
-        body={"query": {"terms": {"type": types}}},
-        refresh=True,
-        request_timeout=600,
-    )
-    logger.info(f"Deleted {response['deleted']} documents of types {types} from {index_name}.")
-    return response["deleted"]
+    client = get_client()
+    query = {"query": {"terms": {"type": types}}}
+
+    def count() -> int:
+        client.indices.refresh(index=index_name, request_timeout=600)
+        return client.count(index=index_name, body=query, request_timeout=600)["count"]
+
+    before = count()
+    client.delete_by_query(index=index_name, body=query, refresh=True, request_timeout=600)
+    left = count()
+    if left:
+        raise RuntimeError(f"{left} of {before} documents of types {types} are still in {index_name}")
+    logger.info(f"Deleted {before} documents of types {types} from {index_name}.")
+    return before
 
 
 def index_documents(docs: list[Document], index_name: Optional[str] = None) -> None:
