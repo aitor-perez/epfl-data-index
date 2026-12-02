@@ -557,6 +557,10 @@ def test_works_by_authors_cache_only_downloads_the_new_authors(tmp_path, monkeyp
     # refresh downloads them all again.
     get(["A1", "A3"], refresh=True)
     assert asked[-1] == ("A1", "A3")
+    # A wider window: the year before is downloaded for everybody, the year already there for nobody.
+    before = len(asked)
+    sorted(w["id"] for w in download.download_openalex_by_authors(["A1", "A3"], years=[year - 1, year], cache_dir=tmp_path))
+    assert asked[before:] == [("A1", "A3")]
 
 
 def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeypatch):

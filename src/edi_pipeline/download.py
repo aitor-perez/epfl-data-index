@@ -179,10 +179,11 @@ def download_openalex_by_authors(
     profiles kept for the researchers. The set of kept profiles changes a
     little from one disambiguation run to the next, so the cache is made of
     parts: `openalex_by_authors/<part>/` holds `authors.json`, the author IDs
-    the part was downloaded for, and one file per year. A run reads every
-    part that is complete and fresh for the years asked, and downloads, as a
-    new part, only the authors that none of them covers: a run where 1% of
-    the profiles changed fetches 1% of the authors.
+    the part was downloaded for, and one file per year. For each year, a run
+    reads the parts that have a fresh file for it, and downloads, as a new
+    part, only the authors that none of them covers: a run where 1% of the
+    profiles changed fetches 1% of the authors, and a wider window fetches
+    the added years only.
 
     So the result can hold works of authors that are not asked for (a part
     downloaded for a profile since dropped): callers credit works by author,
@@ -199,33 +200,40 @@ def download_openalex_by_authors(
     years = [y for y in (window_years(today=today) if years is None else years) if y <= today.year]
     ids = sorted({openalex._short_id(author_id) for author_id in author_ids if author_id})
     root = Path(cache_dir or CACHE_DIR) / "openalex_by_authors"
-    options = dict(years=years, cache_dir=cache_dir, max_age_days=max_age_days, today=today)
 
     def fetch(part_ids: list[str]) -> FetchRange:
         return lambda since, until: openalex.fetch_works_by_authors(
             part_ids, since, until=until, large_from=LARGE_PUBLICATION_AUTHORS)
 
-    def usable(part: Path) -> bool:
-        ages = [_cache_age_days(part / f"{year}.jsonl.gz") for year in years]
-        return (part / "authors.json").exists() and all(
-            age is not None and (max_age_days is None or age <= max_age_days) for age in ages)
+    parts = []
+    if root.is_dir():
+        for part in sorted(path for path in root.iterdir() if (path / "authors.json").exists()):
+            parts.append((part, set(json.loads((part / "authors.json").read_text(encoding="utf-8")))))
 
-    covered: set[str] = set()
-    if not refresh and root.is_dir():
-        for part in sorted(path for path in root.iterdir() if path.is_dir()):
-            if not usable(part):
-                continue
-            part_ids = json.loads((part / "authors.json").read_text(encoding="utf-8"))
-            if covered.issuperset(part_ids) or not set(part_ids).intersection(ids):
-                continue
-            covered.update(part_ids)
-            yield from download_years(f"openalex_by_authors/{part.name}", fetch(part_ids), **options)
+    def fresh(path: Path) -> bool:
+        age = _cache_age_days(path)
+        return age is not None and (max_age_days is None or age <= max_age_days)
 
-    missing = [author_id for author_id in ids if author_id not in covered]
-    if missing:
+    # Year by year: a part downloaded for other years is of no use for this
+    # one, so widening the window downloads the new years for everybody and
+    # the old years only for the authors that are new.
+    for year in years:
+        covered: set[str] = set()
+        if not refresh:
+            for part, part_ids in parts:
+                path = part / f"{year}.jsonl.gz"
+                if fresh(path) and part_ids.intersection(ids) and not covered.issuperset(part_ids):
+                    covered.update(part_ids)
+                    logger.info("openalex_by_authors/%s %d: from cache (%.0f days old)", part.name, year, _cache_age_days(path))
+                    yield from _read(path)
+        missing = [author_id for author_id in ids if author_id not in covered]
+        if not missing:
+            continue
         digest = hashlib.sha1("\n".join(missing).encode()).hexdigest()[:12]
         part = root / digest
         part.mkdir(parents=True, exist_ok=True)
         (part / "authors.json").write_text(json.dumps(missing), encoding="utf-8")
-        logger.info("openalex_by_authors: %d of %d authors not in the cache, part %s", len(missing), len(ids), digest)
-        yield from download_years(f"openalex_by_authors/{digest}", fetch(missing), refresh=refresh, **options)
+        logger.info("openalex_by_authors %d: %d of %d authors not in the cache, part %s", year, len(missing), len(ids), digest)
+        yield from download_years(
+            f"openalex_by_authors/{digest}", fetch(missing), years=[year], cache_dir=cache_dir,
+            max_age_days=max_age_days, refresh=refresh, today=today)
