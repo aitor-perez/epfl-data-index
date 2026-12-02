@@ -141,6 +141,24 @@ Open questions:
 - **Coverage.** Researchers with no EPFL-affiliated work in the window are not covered, and no publication from before the window is indexed.
 - **Infoscience scope.** Step 1 searches under the EPFL root OrgUnit (63,823 records from 2016-11-19 to 2026-11-19, counted before the window moved to whole years). The unscoped search listeprof uses returns 66,041 for the same window. What the 2,218 extra records are has not been checked.
 
+## To discuss
+
+### With Gaël
+
+- **Thesis directors.** listeprof credits a professor with every Infoscience record that carries their sciper, whatever their role: on 2024–2026, 1,832 records where the professor is the advisor (`dc.contributor.advisor`: 1,179 doctoral theses, about 420 master theses and student projects) and 31 where they are a scientific editor. The pipeline credits authors only, which is the main difference between the two for the 451 professors (86% of listeprof's 15,790 publications are in the index; most of the rest are these). Options: keep authors only, credit advisors as listeprof does, or credit them with a role on the publication so that a search can include or leave them out. Not changed for now.
+- **How the index is updated.** Today the pipeline replaces the publications, researchers and units and leaves the other documents (`scripts/build_documents.py --index`). Deleting and recreating the index is the other safe option. Anything finer (updating only what changed) is undecided.
+- **What a researcher's record should hold**, **which duplicates the publication matcher should merge** (a preprint and its article under different titles are not paired), and the other points under *Open questions* above.
+- **Units: identifier and type.** The `cf` of a unit document is the directory's unit code (11418 for TRANSP-OR), not the centre financier listeprof uses (948): the directory does not give the CF. listeprof's `unit_type` (LABO, GROUPE, CENTRE, SPC), its list of professors and their roles all come from one file, an export of the official list of professors from InfoView, given by hand; nothing in the pipeline's live sources carries them. The pipeline therefore marks as professors the heads of the units it looks up (383 of the 436 official professors present, and 47 people who are not on the official list: directors, unit and group heads) and recognises teaching units and doctoral programs by acronym and path.
+
+### With BI (the cluster's administrators)
+
+- **Index templates.** One index per pipeline (below) means every such index needs the same mapping and embedding step. Today each is created from `index-config.json`. An index template would give them to any new index automatically; creating one probably needs rights this account does not have.
+- **Scrolling.** This account may not scroll through an index (`indices:data/read/scroll/clear` is refused), so documents are looked up by ID or paged with a point in time.
+
+### Indices (planned)
+
+One index per pipeline, not per document type, because the documents of a pipeline refer to each other (a publication to its authors, an author to their units): the publications, researchers and units of this pipeline stay together; EU calls, grants, or a colleague's own collection (the publications of another university with their authors) each go in an index of their own. Searches run over several indices at once, so a query can cover the core index and any collection. A collection is deleted or rebuilt by dropping its index, with no risk to the others. The client may write to collections, never to the core index, which the pipeline alone maintains. Not implemented yet.
+
 ## OpenSearch Details
 
 - **Index config**: `index-config.json` in repo root.
