@@ -4,6 +4,7 @@ Run parameters (alias name, date ranges, ...) come from environment
 variables / CLI flags, not from this module.
 """
 import os
+from pathlib import Path
 
 INFOSCIENCE_BASE_URL = "https://infoscience.epfl.ch/server/api"
 # Optional bearer token; anonymous access covers public metadata already.
@@ -61,14 +62,12 @@ LDAP_BASE = "o=epfl,c=ch"
 # The rank classes of the directory that make somebody a professor in the index
 # (`is_professor`): the classes of EPFL's official list of professors.
 PROFESSOR_CLASSES = frozenset({"Corps professoral", "Professeurs titulaires, boursiers, M.E.R"})
-# A table of verified (sciper, OpenAlex author) links, checked by hand: columns
-# `sciper` and `openalex_id` (others are ignored). Its links are certainties for
-# the author disambiguation. Not exhaustive, and not versioned (`data/`).
-VERIFIED_LINKS_FILE = os.getenv("EDI_VERIFIED_LINKS_FILE", "data/sciper_openalex.csv")
-# The opposite table, same columns: (sciper, OpenAlex author) pairs that are *not* one
-# person. For correcting by hand a profile the disambiguation gives to the wrong
-# researcher. A pair listed here wins over the verified table and over a shared ORCID.
-REFUSED_LINKS_FILE = os.getenv("EDI_REFUSED_LINKS_FILE", "data/sciper_not_openalex.csv")
+# What is known about who is who before the author disambiguation runs, one CSV file
+# per source of evidence (merge/links.py), in two folders. LINKS_DIR: what comes from
+# elsewhere (the ORCID service, listeprof), not versioned. FINDINGS_DIR: our own
+# findings, made by hand and versioned with the code.
+LINKS_DIR = os.getenv("EDI_LINKS_DIR", "data/links")
+FINDINGS_DIR = os.getenv("EDI_FINDINGS_DIR") or str(Path(__file__).parent / "links")
 # From this many authors on, setmatch keeps of a publication only the authors who also
 # appear in a smaller one, and the researchers with a sciper (its
 # large_publication_authors): the collaboration papers otherwise take hours.

@@ -89,7 +89,7 @@ To its users the index is one thing with one name (`OPENSEARCH_INDEX_NAME`); the
 
 ## Conventions
 
-- Env var keys are **uppercase** and named after the service they configure (`OPENSEARCH_HOST`, `OPENALEX_API_KEY`, `RCP_BASE_URL`), with no project prefix, so that the shared credentials file serves several projects. Only the pipeline's own settings keep one (`EDI_PIPELINE_CACHE_DIR`, `EDI_VERIFIED_LINKS_FILE`).
+- Env var keys are **uppercase** and named after the service they configure (`OPENSEARCH_HOST`, `OPENALEX_API_KEY`, `RCP_BASE_URL`), with no project prefix, so that the shared credentials file serves several projects. Only the pipeline's own settings keep one (`EDI_PIPELINE_CACHE_DIR`, `EDI_LINKS_DIR`).
 - Document IDs are namespaced: `publication:<id>`, `professor:<sciper>`, `unit:<cf>` (`unit:code-<code>` for a unit with no centre financier).
 - `text` field is the canonical field for embedding and full-text search; it is assembled manually in each loader script (`build_text` helpers).
 - The package `__init__.py` exports what colleagues use: `search`, `fetch_all`, `knn`, `embed`, `Document`, and the collection functions `create_collection`, `add_documents`, `delete_collection`, `list_collections`. `index_documents`, `delete_documents` and `create_index` are the pipeline's, imported from `epfl_data_index.index`.

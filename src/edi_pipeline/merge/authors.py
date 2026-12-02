@@ -25,17 +25,16 @@ a publisher supplied it on at least one authorship (`raw_orcid`).
 """
 from __future__ import annotations
 
-import csv
 import logging
-import os
 import re
-from pathlib import Path
+from collections import Counter
 from typing import Any, Iterable
 
 import pandas as pd
 import setmatch
 
 from edi_pipeline import config
+from edi_pipeline.merge import links
 
 logger = logging.getLogger(__name__)
 
@@ -172,110 +171,84 @@ def rcp_judge(cache_path: str | None = None) -> setmatch.OpenAICompatibleJudge |
         parallel=config.JUDGE_PARALLEL_REQUESTS)
 
 
-def read_verified_links(path: str | os.PathLike[str] | None = None) -> list[tuple[str, str]]:
-    """(sciper, OpenAlex author ID) pairs of the table of verified links, or none when there is no file.
-
-    The table (`config.VERIFIED_LINKS_FILE`) has a `sciper` and an
-    `openalex_id` column, the latter as an ID or as its URL.
-    """
-    return _read_links(Path(path or config.VERIFIED_LINKS_FILE))
-
-
-def read_refused_links(path: str | os.PathLike[str] | None = None) -> list[tuple[str, str]]:
-    """(sciper, OpenAlex author ID) pairs that are not one person, or none when there is no file.
-
-    Same columns as the verified table, in `config.REFUSED_LINKS_FILE`: the
-    corrections made by hand when a profile went to the wrong researcher.
-    """
-    return _read_links(Path(path or config.REFUSED_LINKS_FILE))
-
-
-def _read_links(file: Path) -> list[tuple[str, str]]:
-    if not file.exists():
-        return []
-    with open(file, encoding="utf-8-sig", newline="") as lines:
-        return sorted({
-            (row["sciper"].strip(), row["openalex_id"].strip().rsplit("/", 1)[-1])
-            for row in csv.DictReader(lines)
-            if row.get("sciper") and row.get("openalex_id")
-        })
-
-
-def must_links(
+def link_constraints(
+    profiles: set[tuple[str, str]],
     works: Iterable[dict[str, Any]],
-    scipers: Iterable[str],
     orcid_by_sciper: dict[str, str] | None = None,
-    verified_links: Iterable[tuple[str, str]] = (),
+    listeprof_links: Iterable[tuple[str, str]] = (),
+    known_pairs: Iterable[links.KnownPair] = (),
     confirmed_orcids_only: bool = True,
-    refused_links: Iterable[tuple[str, str]] = (),
-) -> pd.DataFrame:
-    """Every `must_link` pair (sciper profile, OpenAlex author) of a run.
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The `must_link` and `cannot_link` pairs of a run, from every source of evidence.
 
-    Two sources of certainty: a shared ORCID (`orcid_must_links`) and the
-    table of verified links (`read_verified_links`). A pair is kept when both
-    its ends are profiles of the run. An OpenAlex author that the two sources
-    together give to two scipers is left out with a warning, and its pairs
-    with it: two scipers are two people, so one of the links is wrong, and
-    setmatch would refuse the contradiction. A pair of `refused_links` (the
-    corrections made by hand, see `cannot_links`) is never a must-link,
-    whatever the table or the ORCIDs say.
+    `profiles` are the (profile ID, source) of the run; a pair is used when
+    both its ends are among them. The evidence (`merge/links.py`):
+
+    - a shared ORCID between a sciper and an OpenAlex author
+      (`orcid_must_links`) and listeprof's table: one person;
+    - our own findings, `known_pairs`: one person, or not.
+
+    When they disagree our own findings win, with a warning: they are the
+    most recent look at the pair. Two scipers are never one person for the
+    run (they are `distinct`), so a finding that says they are is only
+    reported: it is for Infoscience to merge them. And an OpenAlex author
+    that the evidence gives to two scipers is linked to neither, with a
+    warning: one of the links is wrong, and setmatch would refuse the
+    contradiction.
     """
+    def is_sciper(ref: tuple[str, str]) -> bool:
+        return ref[1] == INFOSCIENCE and ref[0].startswith("sciper_")
+
+    def ordered(first: tuple[str, str], second: tuple[str, str]) -> tuple[tuple[str, str], tuple[str, str]]:
+        # Infoscience first, then by ID: one spelling per pair.
+        return tuple(sorted((first, second), key=lambda ref: (ref[1] != INFOSCIENCE, ref[0])))
+
     works = list(works)
-    present = {str(sciper) for sciper in scipers}
-    authors_present = {
-        profile for work in works for authorship in work.get("authorships") or []
-        if (profile := _openalex_author(authorship)[0])
-    }
-    pairs = {
-        (sciper, author) for sciper, author in verified_links
-        if sciper in present and author in authors_present
-    }
-    verified = len(pairs)
+    scipers = {ref[0].removeprefix("sciper_") for ref in profiles if is_sciper(ref)}
+    must: dict[tuple, str] = {}
+    for sciper, author in listeprof_links:
+        must[ordered((f"sciper_{sciper}", INFOSCIENCE), (author, OPENALEX))] = "listeprof"
     if orcid_by_sciper:
-        by_orcid = orcid_must_links(works, orcid_by_sciper, present, confirmed_orcids_only)
-        pairs.update(
-            (sciper.removeprefix("sciper_"), author)
-            for sciper, author in zip(by_orcid["profile_id_1"], by_orcid["profile_id_2"])
-        )
-    for sciper, author in sorted(pairs & set(refused_links)):
-        logger.warning("sciper %s and OpenAlex author %s are linked by the table or an ORCID, "
-                       "and refused by hand: not linked", sciper, author)
-    pairs -= set(refused_links)
-    owners: dict[str, set[str]] = {}
-    for sciper, author in pairs:
-        owners.setdefault(author, set()).add(sciper)
+        by_orcid = orcid_must_links(works, orcid_by_sciper, scipers, confirmed_orcids_only)
+        for sciper, author in zip(by_orcid["profile_id_1"], by_orcid["profile_id_2"]):
+            must.setdefault(ordered((sciper, INFOSCIENCE), (author, OPENALEX)), "orcid")
+    cannot: set[tuple] = set()
+    for first, second, same in known_pairs:
+        pair = ordered(first, second)
+        if not same:
+            cannot.add(pair)
+            if pair in must:
+                logger.warning("%s and %s: one person by %s, not one by our findings: not linked",
+                               pair[0][0], pair[1][0], must.pop(pair))
+        elif is_sciper(first) and is_sciper(second):
+            logger.warning("%s and %s are one person by our findings: two scipers are kept apart, "
+                           "this is for Infoscience to correct", first[0], second[0])
+        else:
+            must[pair] = "our findings"
+    must = {pair: source for pair, source in must.items() if pair[0] in profiles and pair[1] in profiles}
+    cannot = {pair for pair in cannot if pair[0] in profiles and pair[1] in profiles
+              and not (is_sciper(pair[0]) and is_sciper(pair[1]))}
+
+    owners: dict[tuple[str, str], set[str]] = {}
+    for first, second in must:
+        if is_sciper(first) and second[1] == OPENALEX:
+            owners.setdefault(second, set()).add(first[0])
     contested = {author: sorted(found) for author, found in owners.items() if len(found) > 1}
     for author, found in sorted(contested.items()):
-        logger.warning("OpenAlex author %s is linked to scipers %s: none of these links is used", author, ", ".join(found))
+        logger.warning("OpenAlex author %s is linked to %s: none of these links is used", author[0], ", ".join(found))
+    must = {pair: source for pair, source in must.items() if pair[1] not in contested}
+
+    by_source = Counter(must.values())
     logger.info(
-        "must-link pairs: %d (%d from the table of verified links), %d OpenAlex authors left out as contested",
-        sum(author not in contested for _, author in pairs), verified, len(contested),
+        "must-link pairs: %d (%s), %d OpenAlex authors left out as contested; cannot-link pairs: %d",
+        len(must), ", ".join(f"{count} from {source}" for source, count in sorted(by_source.items())) or "none",
+        len(contested), len(cannot),
     )
-    rows = [
-        (f"sciper_{sciper}", INFOSCIENCE, author, OPENALEX)
-        for sciper, author in sorted(pairs) if author not in contested
-    ]
-    return pd.DataFrame(rows, columns=PAIR_COLUMNS)
 
+    def frame(pairs: Iterable[tuple]) -> pd.DataFrame:
+        return pd.DataFrame([(a[0], a[1], b[0], b[1]) for a, b in sorted(pairs)], columns=PAIR_COLUMNS)
 
-def cannot_links(
-    works: Iterable[dict[str, Any]], scipers: Iterable[str], refused_links: Iterable[tuple[str, str]],
-) -> pd.DataFrame:
-    """The `cannot_link` pairs of a run: the refused links whose two ends are profiles of the run.
-
-    setmatch then never puts that OpenAlex author in that sciper's cluster,
-    directly or through other profiles.
-    """
-    present = {str(sciper) for sciper in scipers}
-    authors_present = {
-        profile for work in works for authorship in work.get("authorships") or []
-        if (profile := _openalex_author(authorship)[0])
-    }
-    rows = [
-        (f"sciper_{sciper}", INFOSCIENCE, author, OPENALEX)
-        for sciper, author in sorted(set(refused_links)) if sciper in present and author in authors_present
-    ]
-    return pd.DataFrame(rows, columns=PAIR_COLUMNS)
+    return frame(must), frame(cannot)
 
 
 def resolve_authors(
@@ -284,8 +257,8 @@ def resolve_authors(
     matches: Iterable[tuple[str, str]],
     orcid_by_sciper: dict[str, str] | None = None,
     confirmed_orcids_only: bool = True,
-    verified_links: Iterable[tuple[str, str]] = (),
-    refused_links: Iterable[tuple[str, str]] = (),
+    listeprof_links: Iterable[tuple[str, str]] = (),
+    known_pairs: Iterable[links.KnownPair] = (),
     **resolve_options: Any,
 ) -> setmatch.ResolveResult:
     """Run setmatch on the given records; `resolve_options` go to `setmatch.resolve` as they are.
@@ -293,10 +266,10 @@ def resolve_authors(
     The profiles with a sciper are passed as `distinct`: one sciper is one
     person, so no two of them are ever grouped. Where Infoscience looks wrong
     (one person under two scipers), setmatch does not merge them: it lists the
-    pair in its `review_distinct` frame. Shared ORCIDs (`orcid_by_sciper`) and
-    the verified links (`verified_links`, from `read_verified_links`) become
-    `must_link` pairs (see `must_links`), and the links refused by hand
-    (`refused_links`, from `read_refused_links`) `cannot_link` pairs. Publications of
+    pair in its `review_distinct` frame. Shared ORCIDs (`orcid_by_sciper`),
+    listeprof's table (`listeprof_links`) and our own findings
+    (`known_pairs`) become `must_link` and `cannot_link` pairs (see
+    `link_constraints`; the last two are read by `merge/links.py`). Publications of
     `config.LARGE_PUBLICATION_AUTHORS` authors or more count only for their
     authors who also appear in a smaller publication, and for the scipers
     (setmatch's `large_publication_authors`). Without a `judge` option it is
@@ -305,9 +278,9 @@ def resolve_authors(
     publications_frame, authorships_frame, matches_frame = setmatch_frames(publications, works, matches)
     scipers = sorted({a["sciper"] for p in publications for a in p["authors"] if a.get("sciper")})
     distinct = pd.DataFrame({"profile_id": [f"sciper_{s}" for s in scipers], "source": INFOSCIENCE})
-    refused_links = list(refused_links)
-    must_link = must_links(works, scipers, orcid_by_sciper, verified_links, confirmed_orcids_only, refused_links)
-    cannot_link = cannot_links(works, scipers, refused_links)
+    profiles = set(zip(authorships_frame["profile_id"], authorships_frame["source"]))
+    must_link, cannot_link = link_constraints(
+        profiles, works, orcid_by_sciper, listeprof_links, known_pairs, confirmed_orcids_only)
     logger.info(
         "setmatch: %d publications, %d authorships, %d profiles, %d publication matches, "
         "%d distinct profiles (scipers), %d must-link pairs, %d cannot-link pairs",

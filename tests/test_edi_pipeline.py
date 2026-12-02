@@ -421,57 +421,99 @@ def test_setmatch_frames_and_must_links():
     assert authors.orcid_must_links([work], {"123456": orcid}, scipers=[]).empty  # researcher not in the data
 
 
-def test_must_links_from_the_verified_table_and_orcid(tmp_path):
-    from edi_pipeline.merge import authors
+def _links_folder(tmp_path, **files):
+    for name, text in files.items():
+        (tmp_path / f"{name}.csv").write_text(text, encoding="utf-8")
+    return tmp_path
 
-    table = tmp_path / "links.csv"
-    table.write_text(
-        "sciper,openalex_id,display_name\n"
-        "123456,https://openalex.org/A1,Michel Bierlaire\n"
-        "123456,A3,M. Bierlaire\n"       # not an author of the run
-        "999999,A2,Somebody\n"           # not a sciper of the run
-        "654321,A4,Other One\n", encoding="utf-8")
-    links = authors.read_verified_links(table)
-    assert links == [("123456", "A1"), ("123456", "A3"), ("654321", "A4"), ("999999", "A2")]
-    assert authors.read_verified_links(tmp_path / "absent.csv") == []
+
+def test_link_evidence_is_read_from_one_file_per_source(tmp_path):
+    from edi_pipeline.merge import links
+
+    folder = _links_folder(
+        tmp_path,
+        listeprof="sciper,openalex_id,display_name\n123456,https://openalex.org/A1,Michel Bierlaire\n654321,A4,Other\n",
+        infoscience="profile_id_1,profile_id_2,same_person,reason\n123456,ext_Bierlaire_M,yes,same lab\n",
+        openalex="profile_id_1,profile_id_2,same_person,reason\nA1,https://openalex.org/A7,no,namesake\n",
+        infoscience_openalex="infoscience_id,openalex_id,same_person,reason\nsciper_123456,A9,no,physicist\n",
+        infoscience_authors="handle,author,sciper,reason\nhttps://infoscience.epfl.ch/handle/20.500.14299/777,\"Li, Hua\",123456,other person\n",
+    )
+    assert links.read_listeprof(folder) == [("123456", "A1"), ("654321", "A4")]
+    assert links.read_known_pairs(folder) == [
+        (("sciper_123456", "infoscience"), ("ext_Bierlaire_M", "infoscience"), True),
+        (("A1", "openalex"), ("A7", "openalex"), False),
+        (("sciper_123456", "infoscience"), ("A9", "openalex"), False),
+    ]
+    assert links.read_wrong_authors(folder) == {("777", "Li, Hua", "123456")}
+    empty = tmp_path / "nothing"
+    assert links.read_listeprof(empty) == [] and links.read_known_pairs(empty) == [] and not links.read_wrong_authors(empty)
+
+    (tmp_path / "openalex.csv").write_text("profile_id_1,profile_id_2,same_person\nA1,A7,maybe\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="yes or no"):
+        links.read_known_pairs(folder)
+
+
+def test_an_author_attached_to_the_wrong_person_is_read_without_sciper():
+    from edi_pipeline.merge import links
+
+    publication = {"url": "https://infoscience.epfl.ch/handle/20.500.14299/777", "authors": [
+        {"name": "Li, Hua", "sciper": "123456", "authority": UUID_A},
+        {"name": "Tang, Li", "sciper": "123456", "authority": UUID_A},
+    ]}
+    links.detach_wrong_authors(publication, {("777", "Li, Hua", "123456"), ("888", "Tang, Li", "123456")})
+    assert publication["authors"] == [
+        {"name": "Li, Hua", "sciper": None, "authority": None},
+        {"name": "Tang, Li", "sciper": "123456", "authority": UUID_A},   # another record's correction
+    ]
+
+
+def test_link_constraints_from_every_source_of_evidence():
+    from edi_pipeline.merge import authors
 
     orcid = "0000-0001-2345-6789"
     work = _oa_work("W1", [
         ("A1", "Michel Bierlaire", None, None), ("A2", "Somebody", None, None),
-        ("A4", "Other One", f"https://orcid.org/{orcid}", orcid),
+        ("A4", "Other One", f"https://orcid.org/{orcid}", orcid), ("A5", "M Bierlaire", None, None),
     ])
-    scipers = ["123456", "654321"]
-    out = authors.must_links([work], scipers, verified_links=links)
-    assert out.values.tolist() == [
-        ["sciper_123456", "infoscience", "A1", "openalex"], ["sciper_654321", "infoscience", "A4", "openalex"],
-    ]
+    I, O = "infoscience", "openalex"
+    profiles = {("sciper_123456", I), ("sciper_654321", I), ("ext_Bierlaire_M", I),
+                ("A1", O), ("A2", O), ("A4", O), ("A5", O)}
+    listeprof = [("123456", "A1"), ("123456", "A3"), ("999999", "A2"), ("654321", "A4")]  # A3, 999999: not in the run
+
+    must, cannot = authors.link_constraints(profiles, [work], listeprof_links=listeprof)
+    assert must.values.tolist() == [["sciper_123456", I, "A1", O], ["sciper_654321", I, "A4", O]]
+    assert cannot.empty
+
     # ORCID gives A4 to the other sciper: two scipers for one author, so A4 is linked to nobody.
-    out = authors.must_links([work], scipers, {"123456": orcid}, links)
-    assert out.values.tolist() == [["sciper_123456", "infoscience", "A1", "openalex"]]
+    must, _ = authors.link_constraints(profiles, [work], {"123456": orcid}, listeprof)
+    assert must.values.tolist() == [["sciper_123456", I, "A1", O]]
+
+    known = [
+        (("sciper_123456", I), ("A1", O), False),                 # against listeprof: our finding wins
+        (("sciper_123456", I), ("ext_Bierlaire_M", I), True),
+        (("A5", O), ("ext_Bierlaire_M", I), True),                # given in any order
+        (("sciper_123456", I), ("sciper_654321", I), True),       # two scipers: reported, not linked
+        (("sciper_123456", I), ("A99", O), False),                # not in the run
+    ]
+    must, cannot = authors.link_constraints(profiles, [work], listeprof_links=listeprof, known_pairs=known)
+    assert must.values.tolist() == [
+        ["ext_Bierlaire_M", I, "A5", O], ["ext_Bierlaire_M", I, "sciper_123456", I], ["sciper_654321", I, "A4", O]]
+    assert cannot.values.tolist() == [["sciper_123456", I, "A1", O]]
 
 
-def test_a_link_refused_by_hand_wins_and_keeps_the_profile_out_of_the_cluster(tmp_path):
+def test_a_pair_known_not_to_be_one_person_stays_out_of_the_cluster():
     from edi_pipeline.merge import authors
-
-    table = tmp_path / "refused.csv"
-    table.write_text("sciper,openalex_id\n123456,https://openalex.org/A1\n123456,A9\n", encoding="utf-8")
-    refused = authors.read_refused_links(table)
-    assert refused == [("123456", "A1"), ("123456", "A9")]
-    assert authors.read_refused_links(tmp_path / "absent.csv") == []
 
     pub = parse_publication(_item([{"value": "Bierlaire, Michel", "authority": UUID_A}]))
     work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None)])
-    # The verified table says the opposite: the refusal wins. A9 is not in the run.
-    assert authors.must_links([work], ["123456"], verified_links=[("123456", "A1")], refused_links=refused).empty
-    assert authors.cannot_links([work], ["123456"], refused).values.tolist() == [
-        ["sciper_123456", "infoscience", "A1", "openalex"]]
 
     def clusters(**options):
         out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1, **options)
         return authors.kept_clusters(out.partition, out.pair_probabilities)
 
     assert clusters()[0]["openalex"] == ["A1"]
-    assert clusters(verified_links=[("123456", "A1")], refused_links=refused)[0]["openalex"] == []
+    refused = [(("sciper_123456", "infoscience"), ("A1", "openalex"), False)]
+    assert clusters(listeprof_links=[("123456", "A1")], known_pairs=refused)[0]["openalex"] == []
 
 
 def test_resolve_authors_keeps_sciper_anchored_clusters():
@@ -552,7 +594,7 @@ def test_orcid_map_falls_back_on_the_copy_of_the_last_answer(tmp_path, monkeypat
     monkeypatch.setattr(orcid.requests, "get", lambda *a, **k: _Response(next(answers)))
     assert orcid.fetch_orcid_map(tmp_path) == {}
     assert orcid.fetch_orcid_map(tmp_path) == {"123456": "0000-0001"}
-    assert (tmp_path / "orcid" / "export.json").exists()
+    assert (tmp_path / "orcid.csv").read_text().splitlines() == ["sciper,orcid", "123456,0000-0001"]
     assert orcid.fetch_orcid_map(tmp_path) == {"123456": "0000-0001"}  # the copy
 
 

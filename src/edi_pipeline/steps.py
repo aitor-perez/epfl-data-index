@@ -102,6 +102,7 @@ def resolve(
       data would have linked, which may be one person entered twice in Infoscience.
     """
     from edi_pipeline.merge import authors  # needs setmatch, which the other steps do not
+    from edi_pipeline.merge import links
 
     out_dir = data / "authors"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -124,8 +125,8 @@ def resolve(
     started = time.time()
     result = authors.resolve_authors(
         list(publications.values()), matched_works, pairs,
-        orcid_by_sciper=fetch_orcid_map(), verified_links=authors.read_verified_links(),
-        refused_links=authors.read_refused_links(),
+        orcid_by_sciper=fetch_orcid_map(), listeprof_links=links.read_listeprof(),
+        known_pairs=links.read_known_pairs(),
         judge=llm, workers=workers, seed=42, **options,
     )
     clusters = authors.kept_clusters(result.partition, result.pair_probabilities)
