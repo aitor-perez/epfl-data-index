@@ -19,7 +19,7 @@ Python ≥ 3.11, from EPFL's GitLab:
 pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git
 ```
 
-Then tell it where the index is, in a `.env` file or in your shell (ask P-Data for the values):
+Then tell it where the index is, in a `.env` file or in your shell (ask P-DATA for the values):
 
 ```env
 OPENSEARCH_HOST=...

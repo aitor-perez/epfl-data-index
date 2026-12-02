@@ -1,10 +1,10 @@
-# P-Data building blocks
+# P-DATA building blocks
 
-How the P-Data building blocks depend on each other. The red **periodic ETL** box is what `edi_pipeline` is building: retrieve publications from Infoscience (IS) and OpenAlex (OA), merge them, merge the authors, and loop until the sets of author IDs are stable, then load the result into OpenSearch. Today the package covers the retrieve steps (`fetch/`); merging and indexing come next.
+How the P-DATA building blocks depend on each other. The red **periodic ETL** box is what `edi_pipeline` is building: retrieve publications from Infoscience (IS) and OpenAlex (OA), merge them, merge the authors, and loop until the sets of author IDs are stable, then load the result into OpenSearch. Today the package covers the retrieve steps (`fetch/`); merging and indexing come next.
 
 Colours: blue = data source · green = bibliometrics tool · yellow = algorithm · purple = application · red = periodic ETL.
 
-![P-Data building blocks](landscape.svg)
+![P-DATA building blocks](landscape.svg)
 
 <details>
 <summary>Mermaid source</summary>
@@ -13,7 +13,7 @@ The picture above is generated from this source. It needs Mermaid's ELK layout, 
 
 ```mermaid
 ---
-title: P-Data building blocks
+title: P-DATA building blocks
 config:
   look: classic
   layout: elk

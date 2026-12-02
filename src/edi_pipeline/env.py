@@ -6,7 +6,7 @@ by the first file) is never overridden:
 
 1. the project's `.env`: settings specific to this repository (OpenSearch
    host and index, cache folder);
-2. a personal file shared by the P-Data projects, outside any repository:
+2. a personal file shared by the P-DATA projects, outside any repository:
    credentials of services several projects use (OpenAlex key, Infoscience
    token, LLM endpoint). Default `~/.config/p-data/credentials.env`;
    `P_DATA_CREDENTIALS_FILE` points elsewhere.

@@ -16,7 +16,7 @@ About 2.5 h for 2021–2026 from a partly cold cache (download 14 min, disambigu
 
 ## Environment
 
-The `edi-pipeline` command calls `edi_pipeline.env.load_env()`, which reads the project's `.env` and then `~/.config/p-data/credentials.env`, a personal file outside any repository for the credentials several P-Data projects share (OpenAlex key, Infoscience token, RCP endpoint). A variable already set is never overridden, so the shell wins over `.env`, and `.env` over the shared file. Libraries only read the environment. The judge's model, reasoning effort and number of parallel requests are not environment settings: they are defined in `edi_pipeline/config.py`.
+The `edi-pipeline` command calls `edi_pipeline.env.load_env()`, which reads the project's `.env` and then `~/.config/p-data/credentials.env`, a personal file outside any repository for the credentials several P-DATA projects share (OpenAlex key, Infoscience token, RCP endpoint). A variable already set is never overridden, so the shell wins over `.env`, and `.env` over the shared file. Libraries only read the environment. The judge's model, reasoning effort and number of parallel requests are not environment settings: they are defined in `edi_pipeline/config.py`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
