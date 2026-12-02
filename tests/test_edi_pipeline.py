@@ -885,7 +885,7 @@ def test_titles_and_abstracts_become_plain_text():
     assert clean_text(None) is None and clean_text("") == ""
 
 
-def test_nothing_is_deleted_when_the_embedding_model_does_not_answer(tmp_path, monkeypatch):
+def test_no_index_is_created_when_the_embedding_model_does_not_answer(tmp_path, monkeypatch):
     import importlib
 
     from edi_pipeline import steps
@@ -895,9 +895,9 @@ def test_nothing_is_deleted_when_the_embedding_model_does_not_answer(tmp_path, m
     def no_answer(texts):
         raise TimeoutError("read timed out")
 
-    deleted = []
+    created = []
     monkeypatch.setattr(search, "embed", no_answer)
-    monkeypatch.setattr(index, "delete_documents", lambda *a, **k: deleted.append(a))
-    with pytest.raises(RuntimeError, match="nothing was deleted"):
+    monkeypatch.setattr(index, "new_version", lambda *a, **k: created.append(a))
+    with pytest.raises(RuntimeError, match="nothing was indexed"):
         steps.index(tmp_path)
-    assert not deleted
+    assert not created

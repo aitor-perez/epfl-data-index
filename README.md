@@ -173,7 +173,7 @@ The publications, researchers and units are rebuilt from Infoscience, OpenAlex a
 ```bash
 git clone git@gitlab-ssh.epfl.ch:p-data/epfl-data-index.git && cd epfl-data-index
 pip install -e ".[pipeline,test]" -e ../setmatch
-edi-pipeline run --index      # disambiguate the authors, fetch their works, build and index the documents
+edi-pipeline run --index      # disambiguate the authors, fetch their works, build the documents, publish a new version of the index
 edi-pipeline --help           # the steps one by one
 python -m pytest tests/
 ```

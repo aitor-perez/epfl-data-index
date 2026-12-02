@@ -1,5 +1,7 @@
 import logging
+import re
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -21,6 +23,11 @@ INDEX_CONFIG_PATH = Path(__file__).with_name("index-config.json")
 # cluster explains, so something is wrong with the documents or the cluster.
 MAX_FAILURES = 100
 
+# Copying documents between indices: how often the count is read, and how long
+# without progress before giving up.
+COPY_POLL_SECONDS = 5
+COPY_STALLED_SECONDS = 300
+
 
 def index_config() -> dict:
     """Settings and mapping every index is created with (`index-config.json`)."""
@@ -28,46 +35,89 @@ def index_config() -> dict:
         return json.load(f)
 
 
-def create_index(index_name: Optional[str] = None):
-    """Create (or recreate) the index using `index-config.json`.
+# How many dated indices are kept behind the index's name: the one in use and its predecessors.
+KEPT_VERSIONS = 3
 
-    WARNING: This deletes the index if it already exists.
+
+def versions(index_name: Optional[str] = None) -> list[str]:
+    """The dated indices behind the index's name, oldest first: `<name>_<YYYYMMDD>_<HHMM>`."""
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    dated = re.compile(re.escape(index_name) + r"_\d{8}_\d{4}")
+    return sorted(name for name in get_client().indices.get(index=f"{index_name}_*") if dated.fullmatch(name))
+
+
+def new_version(index_name: Optional[str] = None) -> str:
+    """Create an empty dated index, `<name>_<YYYYMMDD>_<HHMM>`, and return its name.
+
+    The index's name is an alias of the dated index in use. A new version
+    is filled on the side, then `publish_version` moves the alias to it:
+    searches see the old documents until that moment, then the new ones.
+    """
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    version = f"{index_name}_{datetime.now().strftime('%Y%m%d_%H%M')}"
+    get_client().indices.create(index=version, body=index_config())
+    logger.info(f"Created index {version}")
+    return version
+
+
+def copy_documents(source: str, version: str, except_types: list[str]) -> int:
+    """Copy into `version` every document of `source` whose type is not in `except_types`; returns how many.
+
+    Documents are copied with their embedding and without the ingest
+    pipeline, so the embedding model is not called. For what the pipeline
+    does not rebuild (grants, EU calls). The copy runs as a task on the
+    cluster, which is watched through the document count: the gateway cuts
+    a request after a minute, and this account may not read tasks.
+    """
+    client = get_client()
+    query = {"bool": {"must_not": {"terms": {"type": except_types}}}}
+    expected = client.count(index=source, body={"query": query})["count"]
+    if not expected:
+        return 0
+    client.reindex(
+        body={"source": {"index": source, "query": query, "size": 500}, "dest": {"index": version, "pipeline": "_none"}},
+        wait_for_completion=False,
+    )
+    copied, last_progress = 0, time.time()
+    while copied < expected:
+        time.sleep(COPY_POLL_SECONDS)
+        client.indices.refresh(index=version)
+        count = client.count(index=version)["count"]
+        if count > copied:
+            copied, last_progress = count, time.time()
+        elif time.time() - last_progress > COPY_STALLED_SECONDS:
+            raise RuntimeError(f"Copy from {source} to {version} stopped at {copied} of {expected} documents")
+    logger.info(f"Copied {copied} documents from {source} to {version}")
+    return copied
+
+
+def publish_version(version: str, index_name: Optional[str] = None, keep: int = KEPT_VERSIONS) -> list[str]:
+    """Point the index's name at `version`, in one step, and delete the versions beyond the `keep` latest.
+
+    Returns the names of the indices deleted. The first time, the name is
+    still an index of its own: it is removed in the same step, so there is
+    no moment without an index under that name.
     """
     index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
     client = get_client()
-    if client.indices.exists(index=index_name):
-        client.indices.delete(index=index_name)
+    actions: list[dict] = []
+    removed: list[str] = []
+    if client.indices.exists_alias(name=index_name):
+        actions += [{"remove": {"index": old, "alias": index_name}} for old in client.indices.get_alias(name=index_name)]
+    elif client.indices.exists(index=index_name):
+        actions.append({"remove_index": {"index": index_name}})
+        removed.append(index_name)
+    actions.append({"add": {"index": version, "alias": index_name}})
+    client.indices.update_aliases(body={"actions": actions})
+    logger.info(f"{index_name} now points at {version}")
 
-    client.indices.create(index=index_name, body=index_config())
-    logger.info(f"Created index: {index_name}")
-
-
-def delete_documents(types: list[str], index_name: Optional[str] = None) -> int:
-    """Delete every document of the given types from the index; returns how many.
-
-    For replacing one kind of content (the publications, professors and
-    units of a pipeline run) while the others (grants, EU calls) stay.
-
-    The number is counted in the index before and after, not read from the
-    answer: the cluster's gateway can answer 502 to a deletion that goes
-    through, and the client's second try then finds nothing left and says 0.
-    Raises if documents of these types are still there.
-    """
-    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
-    client = get_client()
-    query = {"query": {"terms": {"type": types}}}
-
-    def count() -> int:
-        client.indices.refresh(index=index_name, request_timeout=600)
-        return client.count(index=index_name, body=query, request_timeout=600)["count"]
-
-    before = count()
-    client.delete_by_query(index=index_name, body=query, refresh=True, request_timeout=600)
-    left = count()
-    if left:
-        raise RuntimeError(f"{left} of {before} documents of types {types} are still in {index_name}")
-    logger.info(f"Deleted {before} documents of types {types} from {index_name}.")
-    return before
+    older = [name for name in versions(index_name) if name < version]
+    for name in older[:max(0, len(older) - (keep - 1))]:
+        client.indices.delete(index=name)
+        removed.append(name)
+    if removed:
+        logger.info(f"Deleted {', '.join(removed)}")
+    return removed
 
 
 def index_documents(docs: list[Document], index_name: Optional[str] = None) -> None:

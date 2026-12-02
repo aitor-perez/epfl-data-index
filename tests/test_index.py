@@ -72,3 +72,65 @@ def test_indexing_stops_early_when_failures_pile_up(monkeypatch):
     with pytest.raises(RuntimeError, match="stopped after 5 failures"):
         index.index_documents(_docs(1000), index_name="test")
     assert len(sent) < 20  # the feed was cut: the other documents were never sent
+
+
+# --- dated indices behind one name ---
+
+class _Indices:
+    """The cluster's indices and aliases, as far as publishing a version needs them."""
+
+    def __init__(self, indices, aliases=None):
+        self.indices, self.aliases, self.calls = set(indices), dict(aliases or {}), []
+
+    def get(self, index):
+        return {name: {} for name in self.indices if name.startswith(index.rstrip("*"))}
+
+    def exists(self, index):
+        return index in self.indices or index in self.aliases
+
+    def exists_alias(self, name):
+        return name in self.aliases
+
+    def get_alias(self, name):
+        return {self.aliases[name]: {}}
+
+    def update_aliases(self, body):
+        self.calls.append(body["actions"])
+        for action in body["actions"]:
+            (kind, args), = action.items()
+            if kind == "remove_index":
+                self.indices.discard(args["index"])
+            elif kind == "remove":
+                self.aliases.pop(args["alias"])
+            else:
+                self.aliases[args["alias"]] = args["index"]
+
+    def delete(self, index):
+        self.indices.discard(index)
+
+
+def _publish(monkeypatch, indices, aliases=None, **options):
+    cluster = _Indices(indices, aliases)
+    client = type("Client", (), {"indices": cluster})()
+    monkeypatch.setattr(index, "get_client", lambda: client)
+    removed = index.publish_version("core_20261205_0900", "core", **options)
+    return cluster, removed
+
+
+def test_the_name_moves_to_the_new_version_in_one_step_and_three_versions_are_kept(monkeypatch):
+    versions = ["core_20261201_0900", "core_20261202_0900", "core_20261203_0900", "core_20261204_0900", "core_20261205_0900"]
+    cluster, removed = _publish(monkeypatch, versions + ["core-mine", "core_trial"], {"core": "core_20261204_0900"})
+
+    assert cluster.calls == [[
+        {"remove": {"index": "core_20261204_0900", "alias": "core"}}, {"add": {"index": "core_20261205_0900", "alias": "core"}}]]
+    assert cluster.aliases == {"core": "core_20261205_0900"}
+    assert removed == ["core_20261201_0900", "core_20261202_0900"]
+    # a collection and an index that only resembles a version are not touched
+    assert cluster.indices == {"core_20261203_0900", "core_20261204_0900", "core_20261205_0900", "core-mine", "core_trial"}
+
+
+def test_the_first_time_the_name_is_an_index_and_is_replaced_in_the_same_step(monkeypatch):
+    cluster, removed = _publish(monkeypatch, ["core", "core_20261205_0900"])
+
+    assert cluster.calls == [[{"remove_index": {"index": "core"}}, {"add": {"index": "core_20261205_0900", "alias": "core"}}]]
+    assert removed == ["core"] and cluster.indices == {"core_20261205_0900"} and cluster.aliases == {"core": "core_20261205_0900"}

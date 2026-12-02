@@ -256,23 +256,27 @@ def documents(since: int | None = None, data: Path = Path("data")) -> None:
 
 
 def index(data: Path = Path("data"), index_name: str | None = None) -> None:
-    """Replace the index's publications, professors and units by <data>/documents/*.jsonl.
+    """Publish <data>/documents/*.jsonl as the index's publications, professors and units.
 
-    The index's other documents (grants, EU calls) stay. The index must exist;
-    `index_name` None is the default one (OPENSEARCH_INDEX_NAME).
+    The documents go into a new dated index, with a copy of what the pipeline does not
+    build (grants, EU calls). Only when it is complete does the index's name
+    (`index_name`; None is OPENSEARCH_INDEX_NAME) move to it, in one step: searches see the
+    old documents until then, and a run that fails leaves the index as it was. The three
+    latest dated indices are kept.
     """
-    from epfl_data_index.index import delete_documents, index_documents
+    from epfl_data_index import index as store
+    from epfl_data_index.client import get_client
+    from epfl_data_index.config import CONFIG
     from epfl_data_index.models import Professor, Publication, Unit
     from epfl_data_index.search import embed
 
-    # Indexing embeds every document with a model the cluster shares with other users. When
-    # that model is saturated the requests time out, and the index would be left emptied and
-    # half filled: check that it answers before deleting anything.
+    # Indexing embeds every document with a model the cluster shares with other users.
+    # When that model is saturated the requests time out: do not start then.
     started = time.time()
     try:
         embed(["Is the embedding model answering?"])
     except Exception as error:
-        raise RuntimeError(f"The embedding model does not answer ({error}): nothing was deleted or indexed. "
+        raise RuntimeError(f"The embedding model does not answer ({error}): nothing was indexed. "
                            "Run `edi-pipeline index` again later; the documents are on disk.") from error
     print(f"embedding model: answers in {time.time() - started:.1f} s")
 
@@ -280,9 +284,23 @@ def index(data: Path = Path("data"), index_name: str | None = None) -> None:
     for name, model in zip(DOCUMENT_FILES, (Publication, Professor, Unit)):
         with open(data / "documents" / f"{name}.jsonl", encoding="utf-8") as lines:
             docs.extend(model.model_validate_json(line) for line in lines)
-    deleted = delete_documents(list(INDEXED_TYPES), index_name=index_name)
-    index_documents(docs, index_name=index_name)
-    print(f"index {index_name or 'default'}: {deleted} documents replaced by {len(docs)}")
+
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    client = get_client()
+    version = store.new_version(index_name)
+    try:
+        copied = store.copy_documents(index_name, version, list(INDEXED_TYPES)) if client.indices.exists(index=index_name) else 0
+        store.index_documents(docs, index_name=version)
+        client.indices.refresh(index=version, request_timeout=600)
+        held = client.count(index=version, request_timeout=600)["count"]
+        if held != copied + len(docs):
+            raise RuntimeError(f"{version} holds {held} documents, not the {copied} copied and {len(docs)} built")
+    except BaseException:
+        client.indices.delete(index=version)  # the index's name still points at the previous documents
+        raise
+    removed = store.publish_version(version, index_name)
+    print(f"index {index_name} -> {version}: {len(docs)} documents built, {copied} copied from the previous one"
+          + (f"; deleted {', '.join(removed)}" if removed else ""))
 
 
 def run(
