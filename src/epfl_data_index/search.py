@@ -1,4 +1,18 @@
+"""Search functions of the client: `search`, `knn`, `fetch_all`, `embed`.
+
+Common options of the first three:
+
+- `type`: one document type or several ("publication", "professor", "unit"...).
+- `index_name`: the index, `OPENSEARCH_INDEX_NAME` by default. It is searched
+  as a whole: what the pipeline maintains and every collection added to it
+  (`collections.py`), which are separate indices behind the same name.
+- `include_text`, `include_embeddings`: the heavy fields, left out by default.
+- `as_dataframe`: a pandas DataFrame, one row per document, instead of a list
+  of dicts.
+"""
 from typing import Optional, Union
+
+import pandas as pd
 
 from epfl_data_index.client import get_client
 from epfl_data_index.config import CONFIG
@@ -19,6 +33,18 @@ def _source_filter(include_text: bool, include_embeddings: bool) -> dict:
     if not include_embeddings:
         excludes.append("embedding")
     return {"excludes": excludes}
+
+
+def _everything(index_name: Optional[str]) -> str:
+    """The index and its collections, as the pattern OpenSearch searches: `name,name-*`."""
+    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    return f"{index_name},{index_name}-*"
+
+
+def _results(hits: list[dict], scored: bool, as_dataframe: bool):
+    """Documents of the hits, with their score when there is one."""
+    documents = [{**hit["_source"], **({"_score": hit["_score"]} if scored else {})} for hit in hits]
+    return pd.DataFrame(documents) if as_dataframe else documents
 
 
 def embed(texts: list[str]) -> list[list[float]]:
@@ -48,16 +74,12 @@ def fetch_all(
     include_text: bool = False,
     include_embeddings: bool = False,
     index_name: Optional[str] = None,
-) -> list[dict]:
-    """Return all documents as a list of source dicts, optionally filtered by type.
-
-    By default the heavy `text` and `embedding` fields are excluded from the
-    returned source. Set `include_text` and/or `include_embeddings` to True to
-    retrieve them.
-    """
+    as_dataframe: bool = False,
+) -> Union[list[dict], pd.DataFrame]:
+    """Every document, or every document of the given types (options: module docstring)."""
     client = get_client()
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    index_name = _everything(index_name)
 
     if type:
         query = {"terms": {"type": type}}
@@ -69,14 +91,14 @@ def fetch_all(
     body = {
         "_source": _source_filter(include_text, include_embeddings),
         "query": query,
-        "sort": [{"_id": "asc"}],
+        "sort": [{"_id": "asc"}, {"_index": "asc"}],
     }
 
     # Small result set: single regular search, no PIT needed
     if total <= page_size:
         body["size"] = total
         response = client.search(index=index_name, body=body)
-        return [hit["_source"] for hit in response["hits"]["hits"]]
+        return _results(response["hits"]["hits"], False, as_dataframe)
 
     # Large result set: point-in-time pagination
     body["size"] = page_size
@@ -114,7 +136,7 @@ def fetch_all(
         # Clear pit
         client.delete_pit(body={"pit_id": pit_id})
 
-    return [hit["_source"] for hit in all_hits]
+    return _results(all_hits, False, as_dataframe)
 
 
 def search(
@@ -124,22 +146,19 @@ def search(
     include_text: bool = False,
     include_embeddings: bool = False,
     index_name: Optional[str] = None,
-) -> list[dict]:
-    """Run a neural search and return a list of matching document source dicts.
+    as_dataframe: bool = False,
+) -> Union[list[dict], pd.DataFrame]:
+    """The `size` documents closest in meaning to the query, best first, each with its `_score`.
 
-    `query` can be a single string or a list of strings; multiple strings are
-    combined with a `bool.should` clause. Use `type` to restrict results to one
-    or more document types.
-
-    By default `text` and `embedding` are excluded from returned sources; set
-    `include_text` and/or `include_embeddings` to retrieve them.
+    `query` is a text or several; with several, a document's score adds up
+    over the texts. Options: module docstring.
     """
     client = get_client()
     if isinstance(query, str):
         query = [query]
 
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    index_name = _everything(index_name)
 
     body = {
         "_source": _source_filter(include_text, include_embeddings),
@@ -166,7 +185,7 @@ def search(
         body["query"]["bool"]["filter"] = [{"terms": {"type": type}}]
 
     response = client.search(index=index_name, body=body)
-    return [{**hit["_source"], "_score": hit["_score"]} for hit in response["hits"]["hits"]]
+    return _results(response["hits"]["hits"], True, as_dataframe)
 
 
 def knn(
@@ -176,23 +195,22 @@ def knn(
     include_text: bool = False,
     include_embeddings: bool = False,
     index_name: Optional[str] = None,
-) -> list[dict]:
-    """Find the k nearest neighbours of a reference document and return them as
-    a list of source dicts.
+    as_dataframe: bool = False,
+) -> Union[list[dict], pd.DataFrame]:
+    """The `size` documents closest to the document of this ID, best first, each with its `_score`.
 
-    The reference document must already have an `embedding` stored in the index.
-    Use `type` to restrict neighbours to specific document types.
-
-    By default `text` and `embedding` are excluded from returned sources; set
-    `include_text` and/or `include_embeddings` to retrieve them.
+    For example the publications closest to a professor, or the units closest
+    to an EU call. Options: module docstring.
     """
     client = get_client()
     type = _normalize_doc_type(type)
-    index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
+    index_name = _everything(index_name)
 
-    # Fetch the embedding of the reference document
-    source = client.get(index=index_name, id=id, _source_includes=["embedding"])
-    embedding = source["_source"].get("embedding")
+    # Not `client.get`: it reads one index, and the document may be in a collection.
+    found = client.search(index=index_name, body={
+        "query": {"ids": {"values": [id]}}, "_source": ["embedding"], "size": 1,
+    })["hits"]["hits"]
+    embedding = found[0]["_source"].get("embedding") if found else None
     if not embedding:
         raise ValueError(f"Document {id} has no embedding")
 
@@ -221,15 +239,5 @@ def knn(
     }
 
     response = client.search(index=index_name, body=body)
-    return [{**hit["_source"], "_score": hit["_score"]} for hit in response["hits"]["hits"]]
+    return _results(response["hits"]["hits"], True, as_dataframe)
 
-
-if __name__ == "__main__":
-    from dotenv import load_dotenv
-
-    load_dotenv()
-
-    results = search(query="solar cells", type=None)
-    for result in results:
-        print(result)
-        print(result["name"])

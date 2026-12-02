@@ -14,11 +14,18 @@ from epfl_data_index.models import Document
 
 logger = logging.getLogger(__name__)
 
-INDEX_CONFIG_PATH = Path(__file__).resolve().parents[2] / "index-config.json"
+# In the package, so that it is installed with it.
+INDEX_CONFIG_PATH = Path(__file__).with_name("index-config.json")
 
 # Failed documents after which an indexing run is stopped: more than a busy
 # cluster explains, so something is wrong with the documents or the cluster.
 MAX_FAILURES = 100
+
+
+def index_config() -> dict:
+    """Settings and mapping every index is created with (`index-config.json`)."""
+    with open(INDEX_CONFIG_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def create_index(index_name: Optional[str] = None):
@@ -31,10 +38,7 @@ def create_index(index_name: Optional[str] = None):
     if client.indices.exists(index=index_name):
         client.indices.delete(index=index_name)
 
-    with open(INDEX_CONFIG_PATH, "r", encoding="utf-8") as f:
-        index_body = json.load(f)
-
-    client.indices.create(index=index_name, body=index_body)
+    client.indices.create(index=index_name, body=index_config())
     logger.info(f"Created index: {index_name}")
 
 

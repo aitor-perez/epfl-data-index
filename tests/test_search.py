@@ -5,6 +5,10 @@ import pytest
 from epfl_data_index.search import _normalize_doc_type, fetch_all, knn, search
 
 
+# What the lookup of knn's reference document answers.
+_REFERENCE = {"hits": {"hits": [{"_id": "unit:123", "_source": {"embedding": [0.1, 0.2, 0.3]}}]}}
+
+
 def test_normalize_doc_type():
     assert _normalize_doc_type(None) == []
     assert _normalize_doc_type([]) == []
@@ -14,15 +18,12 @@ def test_normalize_doc_type():
 
 def test_knn_query_building():
     mock_client = MagicMock()
-    mock_client.get.return_value = {
-        "_source": {"embedding": [0.1, 0.2, 0.3]}
-    }
-    mock_client.search.return_value = {"hits": {"hits": [{"_id": "2", "_score": 0.85, "_source": {"id": "2"}}], "total": {"value": 1, "relation": "eq"}}}
+    mock_client.search.side_effect = [_REFERENCE, {"hits": {"hits": [{"_id": "2", "_score": 0.85, "_source": {"id": "2"}}], "total": {"value": 1, "relation": "eq"}}}]
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         results = knn(id="unit:123", type="publication", size=10)
 
-    mock_client.get.assert_called_once()
+    assert mock_client.search.call_args_list[0].kwargs["body"]["query"] == {"ids": {"values": ["unit:123"]}}
     call_args = mock_client.search.call_args
     body = call_args.kwargs["body"]
 
@@ -37,8 +38,7 @@ def test_knn_query_building():
 
 def test_knn_excludes_text_and_embeddings_by_default():
     mock_client = MagicMock()
-    mock_client.get.return_value = {"_source": {"embedding": [0.1, 0.2, 0.3]}}
-    mock_client.search.return_value = {"hits": {"hits": [{"_id": "2", "_score": 0.5, "_source": {"id": "2"}}], "total": {"value": 1, "relation": "eq"}}}
+    mock_client.search.side_effect = [_REFERENCE, {"hits": {"hits": [{"_id": "2", "_score": 0.5, "_source": {"id": "2"}}], "total": {"value": 1, "relation": "eq"}}}]
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         results = knn(id="unit:123")
@@ -50,8 +50,7 @@ def test_knn_excludes_text_and_embeddings_by_default():
 
 def test_knn_includes_text_when_requested():
     mock_client = MagicMock()
-    mock_client.get.return_value = {"_source": {"embedding": [0.1, 0.2, 0.3]}}
-    mock_client.search.return_value = {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}
+    mock_client.search.side_effect = [_REFERENCE, {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}]
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         knn(id="unit:123", include_text=True)
@@ -62,8 +61,7 @@ def test_knn_includes_text_when_requested():
 
 def test_knn_includes_embeddings_when_requested():
     mock_client = MagicMock()
-    mock_client.get.return_value = {"_source": {"embedding": [0.1, 0.2, 0.3]}}
-    mock_client.search.return_value = {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}
+    mock_client.search.side_effect = [_REFERENCE, {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}]
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         knn(id="unit:123", include_embeddings=True)
@@ -74,8 +72,7 @@ def test_knn_includes_embeddings_when_requested():
 
 def test_knn_includes_text_and_embeddings_when_requested():
     mock_client = MagicMock()
-    mock_client.get.return_value = {"_source": {"embedding": [0.1, 0.2, 0.3]}}
-    mock_client.search.return_value = {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}
+    mock_client.search.side_effect = [_REFERENCE, {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}}]
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         knn(id="unit:123", include_text=True, include_embeddings=True)
@@ -183,8 +180,29 @@ def test_fetch_all_includes_text_and_embeddings_when_requested():
 
 def test_knn_missing_embedding_raises():
     mock_client = MagicMock()
-    mock_client.get.return_value = {"_source": {}}
+    mock_client.search.return_value = {"hits": {"hits": [{"_id": "unit:123", "_source": {}}]}}
 
     with patch("epfl_data_index.search.get_client", return_value=mock_client):
         with pytest.raises(ValueError, match="Document unit:123 has no embedding"):
             knn(id="unit:123")
+
+
+def test_the_index_is_searched_with_its_collections():
+    mock_client = MagicMock()
+    mock_client.search.return_value = {"hits": {"hits": [{"_id": "1", "_index": "core-mine", "_score": 0.7, "_source": {"id": "1"}}]}}
+
+    with patch("epfl_data_index.search.get_client", return_value=mock_client):
+        results = search("solar cells", index_name="core")
+
+    assert mock_client.search.call_args.kwargs["index"] == "core,core-*"
+    assert results == [{"id": "1", "_score": 0.7}]
+
+
+def test_results_as_a_dataframe():
+    mock_client = MagicMock()
+    mock_client.search.return_value = {"hits": {"hits": [{"_id": "1", "_score": 0.7, "_source": {"id": "publication:1"}}]}}
+
+    with patch("epfl_data_index.search.get_client", return_value=mock_client):
+        frame = search("solar cells", as_dataframe=True)
+
+    assert frame.to_dict("records") == [{"id": "publication:1", "_score": 0.7}]

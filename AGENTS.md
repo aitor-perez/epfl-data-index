@@ -64,7 +64,8 @@ The `edi-pipeline` command calls `edi_pipeline.env.load_env()`, which reads the 
 - **client.py** — `get_client()` returns a configured `opensearchpy.OpenSearch` instance (SSL, no cert verify).
 - **config.py** — A thin `_Config` class that reads required settings from environment variables. Optional variables are listed in `OPTIONAL_ENV_DEFAULTS` and fall back to their default values when not set.
 - **models/** — Pydantic models: `Document` base class, `Publication`, `Professor`, `Unit`, `Grant`, `EUCall`, plus nested variants for many-to-many relations. `Document` requires `id`, `type`, `name` and `text`. Recent additions: `Professor.orcid` and `Professor.is_professor` (non-professor researchers are also indexed, under type `professor`), and `Publication.written_at` (Infoscience `epfl.writtenAt`: `"EPFL"` or `None` for retrospective deposits).
-- **search.py** — Public API surface (`search`, `fetch_all`, `knn`, `embed`). `search` performs neural (embedding) search over the `text` field and returns a list of source dicts (including `_score`). `fetch_all` uses point-in-time (PIT) pagination and returns a list of source dicts. `knn` finds nearest neighbors by document ID and returns a list of source dicts (including `_score`). `search`, `fetch_all` and `knn` accept `include_text` and `include_embeddings` flags (both default to `False`) to avoid returning heavy fields.
+- **search.py** — Public API surface (`search`, `fetch_all`, `knn`, `embed`). `search` performs neural (embedding) search over the `text` field and returns a list of source dicts (including `_score`). `fetch_all` uses point-in-time (PIT) pagination and returns a list of source dicts. `knn` finds nearest neighbors by document ID and returns a list of source dicts (including `_score`). `search`, `fetch_all` and `knn` accept `include_text` and `include_embeddings` flags (both default to `False`) to avoid returning heavy fields, and `as_dataframe` for a pandas DataFrame instead of a list of dicts. All three search the index *and its collections*, with the pattern `<index>,<index>-*`: the user names one index and does not know how it is stored. `knn` therefore looks its reference document up with an `ids` search, not `client.get`, which reads one index.
+- **collections.py** — A collection is a set of documents a colleague adds to the index: physically an index of its own, `<index>-<name>`, created with the core index's configuration. `create_collection(name)` (never over an existing one), `add_documents(name, docs)`, `delete_collection(name)`, `list_collections()`. The user gives the short name only, so these functions cannot reach the core index. Document IDs are shared by the whole index, so a collection's IDs start with a type of its own. Tried on the cluster on 2 December 2026: this account may create and delete indices, and search by pattern.
 - **index.py** — Index management (`create_index`, `index_documents`, and `delete_documents` to remove every document of given types). Documents are indexed once with the `text` field defined by the loader scripts; the cluster's default ingest pipeline computes the embedding from that text.
 - **scripts/load_grants.py** and **scripts/load_eu_calls.py** — Placeholder data, kept for now; nothing runs them since `scripts/reindex.py` and the listeprof loader `load_prof_api.py` were removed (the pipeline replaced them).
 - **scripts/load_grants.py** — Loads grants from the Tableau API (requires the external `tableau_api` repo).
@@ -157,13 +158,13 @@ Open questions:
 - **Index templates.** One index per pipeline (below) means every such index needs the same mapping and embedding step. Today each is created from `index-config.json`. An index template would give them to any new index automatically; creating one probably needs rights this account does not have.
 - **Scrolling.** This account may not scroll through an index (`indices:data/read/scroll/clear` is refused), so documents are looked up by ID or paged with a point in time.
 
-### Indices (planned)
+### Indices
 
-One index per pipeline, not per document type, because the documents of a pipeline refer to each other (a publication to its authors, an author to their units): the publications, researchers and units of this pipeline stay together; EU calls, grants, or a colleague's own collection (the publications of another university with their authors) each go in an index of their own. Searches run over several indices at once, so a query can cover the core index and any collection. A collection is deleted or rebuilt by dropping its index, with no risk to the others. The client may write to collections, never to the core index, which the pipeline alone maintains. Not implemented yet.
+To its users the index is one thing with one name (`OPENSEARCH_INDEX_NAME`); they filter on `type` and never need to know what is stored where. Behind the name there is one index per pipeline, not per document type, because the documents of a pipeline refer to each other (a publication to its authors, an author to their units): the core index `<name>` holds the publications, researchers and units of this pipeline and is written by it alone; a collection (a colleague's own documents, and later the grants or the EU calls if they get their own pipeline) is an index `<name>-<collection>`. Searches run over `<name>,<name>-*`. A collection is deleted or rebuilt by dropping its index, with no risk to the others. Implemented in the client (`collections.py`, `search.py`); the grants and EU calls are still in the core index.
 
 ## OpenSearch Details
 
-- **Index config**: `index-config.json` in repo root.
+- **Index config**: `src/epfl_data_index/index-config.json`, inside the package so that it is installed with it.
 - **Pipeline**: `nlp-ingest-pipeline` must exist on the cluster (declared as `default_pipeline`).
 - **Vector field**: `embedding` is `knn_vector`, 4096 dims, `l2` space.
 - **Dynamic mapping**: Strings map to `text` with a `keyword` subfield (`ignore_above: 256`).
@@ -173,7 +174,7 @@ One index per pipeline, not per document type, because the documents of a pipeli
 - Env var keys are **uppercase** and named after the service they configure (`OPENSEARCH_HOST`, `OPENALEX_API_KEY`, `RCP_BASE_URL`), with no project prefix, so that the shared credentials file serves several projects. Only the pipeline's own settings keep one (`EDI_PIPELINE_CACHE_DIR`, `EDI_VERIFIED_LINKS_FILE`).
 - Document IDs are namespaced: `publication:<id>`, `professor:<sciper>`, `unit:<cf>` (`unit:code-<code>` for a unit with no centre financier).
 - `text` field is the canonical field for embedding and full-text search; it is assembled manually in each loader script (`build_text` helpers).
-- The package `__init__.py` exports `search`, `fetch_all`, `knn`, `embed`, and `index_documents`.
+- The package `__init__.py` exports what colleagues use: `search`, `fetch_all`, `knn`, `embed`, `Document`, and the collection functions `create_collection`, `add_documents`, `delete_collection`, `list_collections`. `index_documents`, `delete_documents` and `create_index` are the pipeline's, imported from `epfl_data_index.index`.
 
 ## Common Tasks
 
