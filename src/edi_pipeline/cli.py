@@ -34,9 +34,9 @@ def _parser() -> argparse.ArgumentParser:
     judge = argparse.ArgumentParser(add_help=False)
     judge.add_argument("--no-judge", action="store_true", help="plain run: the LLM judge is not asked")
     judge.add_argument("--batches", type=int, default=None, metavar="N",
-                       help="how many times the judge is asked (default: setmatch's, 5)")
+                       help="how many times the judge is asked (default: 40, config.JUDGE_BATCHES)")
     judge.add_argument("--batch-size", type=int, default=None, metavar="N",
-                       help="questions per batch (default: setmatch's, 200)")
+                       help="questions per batch (default: 125, config.JUDGE_BATCH_SIZE)")
     judge.add_argument("--workers", type=int, default=8, metavar="N",
                        help="processes used by setmatch (default 8)")
 

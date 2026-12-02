@@ -49,6 +49,11 @@ RCP_API_KEY = os.getenv("RCP_API_KEY")
 JUDGE_MODEL = "epfl-aiaas/small"
 JUDGE_REASONING_EFFORT = "none"
 JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
+# How the judge is asked: the sampling stops JUDGE_BATCHES times to ask JUDGE_BATCH_SIZE
+# questions. 5,000 questions in all: with setmatch's own defaults (5 batches of 200) more
+# namesake profiles stay in the clusters (87 clusters differed on 2 December 2026).
+JUDGE_BATCHES = 40
+JUDGE_BATCH_SIZE = 125
 # What is indexed (step 6). Infoscience: the records of this entity type, so
 # not patents nor products. OpenAlex: these work types, for a work that has no
 # Infoscience record; a preprint is dropped when its published version is there.

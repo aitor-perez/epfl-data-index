@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from edi_pipeline import config
 from edi_pipeline.documents import build_documents, publication_records, researcher_names
 from edi_pipeline.download import download_openalex_by_authors, window_years
 from edi_pipeline.fetch.directory import fetch_directory
@@ -89,7 +90,7 @@ def resolve(
     The authors are disambiguated with setmatch, on the Infoscience publications and the
     OpenAlex works matched to them (edi_pipeline.merge.authors). The LLM judge is asked
     when RCP is configured, unless `judge` is false: the sampling stops `batches` times to
-    ask it `batch_size` questions (setmatch's defaults: 5 and 200), then runs until it
+    ask it `batch_size` questions (defaults: `config.JUDGE_BATCHES` and `JUDGE_BATCH_SIZE`), then runs until it
     settles. Its answers are kept in <data>/verdicts.jsonl, one line per question, which
     can be corrected by hand.
 
@@ -118,10 +119,9 @@ def resolve(
     print("judge:", f"{llm.model}, answers in {verdicts}" if llm else "none (plain run)")
 
     options = {}
-    if batches is not None:
-        options["max_rounds"] = batches + 1  # setmatch counts the last stretch too
-    if batch_size is not None:
-        options["judge_batch_size"] = batch_size
+    if llm:
+        options["max_rounds"] = (batches or config.JUDGE_BATCHES) + 1  # setmatch counts the last stretch too
+        options["judge_batch_size"] = batch_size or config.JUDGE_BATCH_SIZE
     started = time.time()
     result = authors.resolve_authors(
         list(publications.values()), matched_works, pairs,
