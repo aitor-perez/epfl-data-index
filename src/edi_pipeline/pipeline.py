@@ -78,7 +78,7 @@ def load_sources(
     - Infoscience: every EPFL publication dated `since` or later (default:
       the window's first year), parsed by `parse_publication`. The authors
       known to be attached to the wrong person (`merge/links.py`,
-      `infoscience_authors.csv`) are read as people with no sciper.
+      `infoscience_authors.csv`) are read as who they are.
     - OpenAlex: every EPFL-affiliated work from one year earlier, because a
       work Infoscience dates 2016 often has an OpenAlex date in 2015
       (online-first, preprint); then the works OpenAlex holds for the
@@ -92,10 +92,10 @@ def load_sources(
 
     def infoscience() -> dict[str, dict[str, Any]]:
         publications: dict[str, dict[str, Any]] = {}
-        wrong_authors = links.read_wrong_authors()
+        corrections = links.read_author_corrections()
         for item in download_infoscience(years=range(since, this_year + 1), refresh=refresh):
             if item["uuid"] not in publications:
-                publications[item["uuid"]] = links.detach_wrong_authors(parse_publication(item), wrong_authors)
+                publications[item["uuid"]] = links.correct_authors(parse_publication(item), corrections)
         return publications
 
     def openalex() -> dict[str, dict[str, Any]]:

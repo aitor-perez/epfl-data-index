@@ -436,7 +436,10 @@ def test_link_evidence_is_read_from_one_file_per_source(tmp_path):
         infoscience="profile_id_1,profile_id_2,same_person,reason\n123456,ext_Bierlaire_M,yes,same lab\n",
         openalex="profile_id_1,profile_id_2,same_person,reason\nA1,https://openalex.org/A7,no,namesake\n",
         infoscience_openalex="infoscience_id,openalex_id,same_person,reason\nsciper_123456,A9,no,physicist\n",
-        infoscience_authors="handle,author,sciper,reason\nhttps://infoscience.epfl.ch/handle/20.500.14299/777,\"Li, Hua\",123456,other person\n",
+        infoscience_authors=(
+            "handle,author,sciper,right_sciper,reason\n"
+            "https://infoscience.epfl.ch/handle/20.500.14299/777,\"Li, Hua\",123456,,other person\n"
+            "777,\"Tang, Li\",,123456,the sciper was on a neighbour\n"),
     )
     assert links.read_listeprof(folder) == [("123456", "A1"), ("654321", "A4")]
     assert links.read_known_pairs(folder) == [
@@ -444,26 +447,32 @@ def test_link_evidence_is_read_from_one_file_per_source(tmp_path):
         (("A1", "openalex"), ("A7", "openalex"), False),
         (("sciper_123456", "infoscience"), ("A9", "openalex"), False),
     ]
-    assert links.read_wrong_authors(folder) == {("777", "Li, Hua", "123456")}
+    assert links.read_author_corrections(folder) == {("777", "Li, Hua"): ("123456", None), ("777", "Tang, Li"): (None, "123456")}
     empty = tmp_path / "nothing"
-    assert links.read_listeprof(empty) == [] and links.read_known_pairs(empty) == [] and not links.read_wrong_authors(empty)
+    assert links.read_listeprof(empty) == [] and links.read_known_pairs(empty) == [] and not links.read_author_corrections(empty)
 
     (tmp_path / "openalex.csv").write_text("profile_id_1,profile_id_2,same_person\nA1,A7,maybe\n", encoding="utf-8")
     with pytest.raises(ValueError, match="yes or no"):
         links.read_known_pairs(folder)
 
 
-def test_an_author_attached_to_the_wrong_person_is_read_without_sciper():
+def test_authors_attached_to_the_wrong_person_are_read_as_who_they_are():
     from edi_pipeline.merge import links
 
     publication = {"url": "https://infoscience.epfl.ch/handle/20.500.14299/777", "authors": [
-        {"name": "Li, Hua", "sciper": "123456", "authority": UUID_A},
-        {"name": "Tang, Li", "sciper": "123456", "authority": UUID_A},
+        {"name": "Li, Hua", "sciper": "123456", "authority": UUID_A},       # a stranger with Tang's sciper
+        {"name": "Tang, Li", "sciper": None, "authority": None},           # Tang, without it
+        {"name": "Frossard, P.", "sciper": "123456", "authority": UUID_A}, # a colleague with Tang's sciper
+        {"name": "Fixed, Since", "sciper": "111111", "authority": UUID_B}, # Infoscience corrected it meanwhile
     ]}
-    links.detach_wrong_authors(publication, {("777", "Li, Hua", "123456"), ("888", "Tang, Li", "123456")})
-    assert publication["authors"] == [
-        {"name": "Li, Hua", "sciper": None, "authority": None},
-        {"name": "Tang, Li", "sciper": "123456", "authority": UUID_A},   # another record's correction
+    links.correct_authors(publication, {
+        ("777", "Li, Hua"): ("123456", None), ("777", "Tang, Li"): (None, "123456"),
+        ("777", "Frossard, P."): ("123456", "101475"), ("777", "Fixed, Since"): ("123456", None),
+        ("888", "Tang, Li"): ("123456", None),                               # another record
+    })
+    assert [(a["name"], a["sciper"], a["authority"]) for a in publication["authors"]] == [
+        ("Li, Hua", None, None), ("Tang, Li", "123456", None), ("Frossard, P.", "101475", None),
+        ("Fixed, Since", "111111", UUID_B),
     ]
 
 

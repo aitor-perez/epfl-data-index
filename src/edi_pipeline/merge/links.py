@@ -23,12 +23,14 @@ Our own findings, each with its `reason`, are in `config.FINDINGS_DIR`
         Two OpenAlex profiles.
     infoscience_openalex.csv infoscience_id, openalex_id, same_person, reason
         An Infoscience profile and an OpenAlex profile.
-    infoscience_authors.csv  handle, author, sciper, reason
+    infoscience_authors.csv  handle, author, sciper, right_sciper, reason
         An author of an Infoscience record who is attached to the wrong
-        person: on record `handle`, the author written `author` is not the
-        person of that `sciper`. The pipeline reads that author as somebody
-        with no sciper. This is the list to report to Infoscience; the
-        pipeline does not wait for the correction.
+        person. On record `handle`, the author written `author` carries
+        `sciper` in Infoscience (empty: none) and is in fact the person of
+        `right_sciper` (empty: nobody with a sciper that we know). The
+        pipeline reads the author that way. A row applies only while
+        Infoscience still says `sciper`. This is the list to report to
+        Infoscience; the pipeline does not wait for the correction.
 
 `same_person` is `yes` or `no`. Profiles are named as the pipeline names them: an OpenAlex
 author ID (`A5065125027`, or its URL); for Infoscience a sciper (`270859`
@@ -98,24 +100,27 @@ def read_known_pairs(folder: str | os.PathLike[str] | None = None) -> list[Known
     return pairs
 
 
-def read_wrong_authors(folder: str | os.PathLike[str] | None = None) -> set[tuple[str, str, str]]:
-    """(record handle, author as written, sciper): authors Infoscience attaches to the wrong person."""
+def read_author_corrections(folder: str | os.PathLike[str] | None = None) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    """{(record handle, author as written): (sciper in Infoscience, right sciper)}, None for none."""
     return {
-        (row["handle"].rstrip("/").rsplit("/", 1)[-1], row["author"], row["sciper"])
+        (row["handle"].rstrip("/").rsplit("/", 1)[-1], row["author"]): (row.get("sciper") or None, row.get("right_sciper") or None)
         for row in _rows(folder or config.FINDINGS_DIR, "infoscience_authors.csv")
-        if row.get("handle") and row.get("author") and row.get("sciper")
+        if row.get("handle") and row.get("author")
     }
 
 
-def detach_wrong_authors(publication: dict[str, Any], wrong: set[tuple[str, str, str]]) -> dict[str, Any]:
-    """The publication (of `parse_publication`) with its wrongly attached authors left with their name only."""
-    if not wrong:
+def correct_authors(
+    publication: dict[str, Any], corrections: dict[tuple[str, str], tuple[str | None, str | None]],
+) -> dict[str, Any]:
+    """The publication (of `parse_publication`) with its wrongly attached authors given their right sciper, or none."""
+    if not corrections:
         return publication
     handle = (publication.get("url") or "").rstrip("/").rsplit("/", 1)[-1]
     for author in publication.get("authors", []):
-        if (handle, author.get("name"), author.get("sciper")) in wrong:
-            logger.info("Infoscience record %s: %r is not sciper %s (infoscience_authors.csv)",
-                        handle, author["name"], author["sciper"])
-            author["sciper"] = None
-            author["authority"] = None
+        found = corrections.get((handle, author.get("name")))
+        if found and found[0] == (author.get("sciper") or None):
+            logger.info("Infoscience record %s: %r is sciper %s, not %s (infoscience_authors.csv)",
+                        handle, author["name"], found[1] or "unknown", found[0] or "nobody")
+            author["sciper"] = found[1]
+            author["authority"] = None  # the person record it had is the wrong person's
     return publication
