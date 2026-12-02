@@ -1,5 +1,7 @@
 """Offline tests for edi_pipeline fetchers (HTTP is monkeypatched)."""
 from datetime import date
+
+import pytest
 from urllib.parse import parse_qs, urlparse
 
 from edi_pipeline.fetch import normalize_doi, window_start
@@ -342,26 +344,44 @@ def test_client_errors_are_not_retried(monkeypatch):
 
 # --- units -------------------------------------------------------------------
 
-def test_unit_members_and_researcher_links(monkeypatch):
-    from edi_pipeline.fetch import units
+def test_directory_units_and_accreditations():
+    from edi_pipeline.fetch import directory
 
-    full = {"code": 10659, "acronym": "LAB-A", "name": "Lab A", "path": [{"acronym": "EPFL"}, {"acronym": "LAB-A"}],
-            "head": {"sciper": "100001", "name": "Head", "firstname": "Ann", "email": "x"},
-            "people": [{"sciper": "100001", "name": "Head", "firstname": "Ann", "position": "Full Professor", "email": "x"},
-                       {"sciper": "100002", "name": "Admin", "firstname": "Bob", "position": "Administrative Assistant"}]}
-    faculty = {"code": 10000, "acronym": "FAC", "name": "Faculty", "path": [{"acronym": "EPFL"}, {"acronym": "FAC"}],
-               "subunits": [{"acronym": "LAB-A"}]}
-    answers = {"acro=LAB-A": full, "acro=FAC": faculty, "acro=GONE": {}}
-    monkeypatch.setattr(units, "get_json", lambda url: answers[url.split("?")[1]])
-    found = units.fetch_units(["LAB-A", "FAC", "GONE", "LAB-A"])
-    assert found["GONE"] is None  # renamed, closed, or not an EPFL unit
-    assert found["LAB-A"]["members"] == [
-        {"sciper": "100001", "firstname": "Ann", "lastname": "Head", "position": "Full Professor"},
-        {"sciper": "100002", "firstname": "Bob", "lastname": "Admin", "position": "Administrative Assistant"},
-    ]
-    assert found["FAC"]["members"] is None  # a larger unit comes without people
-    links = units.units_by_member(found, scipers=[100001, "999999"])
-    assert links == {"100001": [{"acronym": "LAB-A", "cf": "10659", "name": "Lab A", "position": "Full Professor"}]}
+    unit = directory.parse_unit("ou=transp-or,ou=iic,ou=enac,o=epfl,c=ch", {
+        "ou": ["TRANSP-OR", "Laboratoire transport et mobilité"], "cn": ["transp-or"],
+        "description": ["Laboratoire transport et mobilité"], "businessCategory": ["Laboratoire"],
+        "accountingNumber": ["0948"], "uniqueIdentifier": ["11418"], "unitManager": ["118332"],
+    })
+    assert unit == {"acronym": "TRANSP-OR", "name": "Laboratoire transport et mobilité", "type": "Laboratoire",
+                    "cf": "948", "code": "11418", "head": "118332", "path": ["EPFL", "ENAC", "IIC", "TRANSP-OR"]}
+    # A doctoral program has no centre financier.
+    assert directory.parse_unit("ou=edic,ou=edoc,ou=etu,o=epfl,c=ch", {"uniqueIdentifier": ["50238"]})["cf"] is None
+
+    entry = directory.parse_accreditation("cn=Michel Bierlaire,ou=edma-ens,ou=avp-dle-edoc,ou=vpe-avp-dle,o=epfl,c=ch", {
+        "uniqueIdentifier": ["118332"], "EPFLAccredOrder": 2, "title": ["Professeur ordinaire"],
+        "userClass": ["Corps professoral"], "mail": ["x@epfl.ch"], "givenName": ["Michel"], "sn": ["Bierlaire"],
+    })
+    assert (entry["sciper"], entry["unit"], entry["order"], entry["user_class"]) == ("118332", "EDMA-ENS", 2, "Corps professoral")
+    assert directory.parse_accreditation("cn=x,ou=y,o=epfl,c=ch", {}) is None
+
+
+def test_directory_falls_back_on_its_copy(tmp_path, monkeypatch):
+    from edi_pipeline.fetch import directory
+
+    answers = iter([RuntimeError("down"), {"units": {"A": {}}, "people": {"1": []}}, RuntimeError("down")])
+
+    def from_directory():
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(directory, "_from_directory", from_directory)
+    with pytest.raises(RuntimeError, match="no copy"):
+        directory.fetch_directory(tmp_path)
+    assert directory.fetch_directory(tmp_path)["units"] == {"A": {}}
+    assert directory.fetch_directory(tmp_path)["people"] == {"1": []}  # the copy
+
 
 
 # --- author disambiguation (setmatch) ----------------------------------------
@@ -632,35 +652,46 @@ def test_step_6_publication_records_and_documents():
 
     names = documents.researcher_names(publications.values())
     assert names == {"1": ("Michel", "Bierlaire")}
-    unit = {"acronym": "TRANSP-OR", "cf": "1234", "name": "Transport and Mobility Laboratory", "unit_path": ["EPFL", "ENAC", "IIC"],
-            "head": {"sciper": "1", "firstname": "Michel", "lastname": "Bierlaire", "email": None},
-            "members": [{"sciper": "1", "position": "Professor"}, {"sciper": "7", "position": "Somebody else"}]}
-    pubs, professors, units = documents.build_documents(records, names, {"TRANSP-OR": unit, "GONE": None})
+    def unit(acronym, cf, name, kind, path):
+        return {"acronym": acronym, "name": name, "type": kind, "cf": cf, "code": "9" + (cf or "0"), "head": None, "path": path}
+
+    def accreditation(sciper, acronym, order, title, user_class):
+        return {"sciper": sciper, "unit": acronym, "order": order, "title": title, "user_class": user_class,
+                "email": f"{sciper}@epfl.ch", "firstname": None, "lastname": None}
+
+    directory = {
+        "units": {
+            "ENAC": unit("ENAC", "12000", "Faculté ENAC", "Faculté", ["EPFL", "ENAC"]),
+            "IIC": unit("IIC", "12301", "Institut d'ingénierie civile", "Institut", ["EPFL", "ENAC", "IIC"]),
+            "TRANSP-OR": unit("TRANSP-OR", "948", "Transport and Mobility Laboratory", "Laboratoire", ["EPFL", "ENAC", "IIC", "TRANSP-OR"]),
+            "SAR-ENS": unit("SAR-ENS", "4809", "SAR - Enseignement", "Section", ["EPFL", "ENAC", "ENAC-SAR", "SAR-ENS"]),
+            "EDIC": unit("EDIC", None, "Doctoral program", None, ["EPFL", "ETU", "EDOC", "EDIC"]),
+        },
+        # Researcher 1 is a professor: the laboratory first, then a section where they teach. Researcher 2 has left.
+        "people": {"1": [accreditation("1", "TRANSP-OR", 1, "Professeur ordinaire", "Corps professoral"),
+                         accreditation("1", "SAR-ENS", 2, "Professeur ordinaire", "Corps professoral")],
+                   "7": [accreditation("7", "EDIC", 1, "Doctorant", "Etudiant")]},
+    }
+    by_id["W4"]["sponsorship"] = ["edic", "GONE"]   # a doctoral program, and a code that is no current unit
+    pubs, professors, units = documents.build_documents(records, names, directory, {"1": "0000-0001"})
     assert [p.id for p in pubs] == ["publication:W2", "publication:W4", "publication:u1"]
     first = next(p for p in pubs if p.id == "publication:u1")
-    assert [u.cf for u in first.units] == ["1234"] and [a.sciper for a in first.authors] == ["1", "2"]
+    assert [(u.id, u.cf, u.unit_type, u.acronym_level_2, u.acronym_level_3, u.cf_level_2) for u in first.units] == [
+        ("unit:948", "948", "Laboratoire", "ENAC", "IIC", "12000")]
+    assert [a.sciper for a in first.authors] == ["1", "2"]
     assert first.text == "A study of choice models. We study.. Authors: Michel Bierlaire, sciper 2"
-    michel, other = professors
-    assert (michel.name, michel.at_epfl, [u.role for u in michel.units]) == ("Michel Bierlaire", True, ["Professor"])
-    assert (other.sciper, other.at_epfl, len(other.publications)) == ("2", False, 3)
-    assert (michel.is_professor, other.is_professor) == (True, False)  # the head of a unit
-    assert [(u.cf, [m.sciper for m in u.professors], len(u.publications)) for u in units] == [("1234", ["1"], 1)]
+    assert [u.id for u in next(p for p in pubs if p.id == "publication:W4").units] == ["unit:code-90"]
 
-    # A teaching unit lists everyone who teaches in the section: it is a researcher's unit
-    # only through a publication that names it. Being on its list still means being at EPFL.
-    teaching = {"acronym": "SAR-ENS", "cf": "9", "name": "SAR - Enseignement", "unit_path": [], "head": None,
-                "members": [{"sciper": "1", "position": "Professor"}, {"sciper": "2", "position": "Lecturer"}]}
-    by_id["W4"]["sponsorship"] = ["SAR-ENS"]   # signed by researcher 2 only
-    by_id["W4"]["scipers"] = {"2"}
-    _, professors, units = documents.build_documents(records, names, {"TRANSP-OR": unit, "SAR-ENS": teaching})
     michel, other = professors
-    assert [u.cf for u in michel.units] == ["1234"] and [u.cf for u in other.units] == ["9"]
-    assert michel.at_epfl and other.at_epfl
-    assert [m.sciper for m in next(u for u in units if u.cf == "9").professors] == ["2"]
-    # The same for a doctoral program, recognised by its place under the doctoral school.
-    program = {**teaching, "acronym": "EDIC", "cf": "8", "name": "Doctoral program", "unit_path": ["EPFL", "ETU", "EDOC", "EDIC"]}
-    _, professors, _ = documents.build_documents(records, names, {"TRANSP-OR": unit, "EDIC": program})
-    assert [[u.cf for u in p.units] for p in professors] == [["1234"], []] and professors[1].at_epfl
+    assert (michel.name, michel.at_epfl, michel.is_professor, michel.class_acc, michel.orcid, michel.email) == (
+        "Michel Bierlaire", True, True, "Corps professoral", "0000-0001", "1@epfl.ch")
+    # The unit is the first accreditation; the section where they teach is secondary.
+    assert [(u.acronym, u.role) for u in michel.units] == [("TRANSP-OR", "Professeur ordinaire")]
+    assert [u.acronym for u in michel.secondary_units] == ["SAR-ENS"]
+    assert (other.sciper, other.at_epfl, other.is_professor, other.units, len(other.publications)) == ("2", False, False, [], 3)
+    # Units with a publication or a researcher of their own: the section has neither.
+    assert [(u.id, u.acronym, [m.sciper for m in u.professors], len(u.publications)) for u in units] == [
+        ("unit:code-90", "EDIC", [], 1), ("unit:948", "TRANSP-OR", ["1"], 1)]
 
 
 # --- environment and judge ---------------------------------------------------

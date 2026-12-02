@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Aitor Pérez", email = "aitor.perez@epfl.ch" }]
 dependencies = [
+    "ldap3",
     "opensearch-py",
     "pandas",
     "pydantic",

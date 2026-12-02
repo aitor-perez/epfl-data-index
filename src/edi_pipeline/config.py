@@ -10,7 +10,6 @@ INFOSCIENCE_BASE_URL = "https://infoscience.epfl.ch/server/api"
 INFOSCIENCE_TOKEN = os.getenv("INFOSCIENCE_TOKEN")
 OPENALEX_BASE_URL = "https://api.openalex.org"
 ORCID_INTEGRATION_URL = "https://orcid-integration.epfl.ch/export/"
-EPFL_SEARCH_API_URL = "https://search-api.epfl.ch/api/unit"
 
 # Infoscience search returns at most 100 results per page.
 INFOSCIENCE_PAGE_SIZE = 100
@@ -56,16 +55,12 @@ JUDGE_PARALLEL_REQUESTS = 5  # what RCP allows one key at a time
 # reviews and conference papers "article".
 INDEXED_INFOSCIENCE_ENTITY = "Publication"
 INDEXED_OPENALEX_TYPES = frozenset({"article", "review", "conference-paper", "book", "book-chapter", "preprint"})
-# Units that list people for another reason than doing their research there: a
-# researcher is linked to one only through a publication that names it. The
-# directory gives units no type, so they are recognised by their acronym or
-# their place in the organisation:
-# - teaching units, whose acronym ends this way (a section's "Enseignement"):
-#   everyone who teaches in the section;
-# - doctoral programs, the units under this one: the doctoral students and
-#   their thesis directors.
-TEACHING_UNIT_SUFFIX = "-ENS"
-DOCTORAL_SCHOOL_ACRONYM = "EDOC"
+# EPFL's directory (fetch/directory.py): public, read without credentials.
+LDAP_HOST = "ldap.epfl.ch"
+LDAP_BASE = "o=epfl,c=ch"
+# The rank classes of the directory that make somebody a professor in the index
+# (`is_professor`): the classes of EPFL's official list of professors.
+PROFESSOR_CLASSES = frozenset({"Corps professoral", "Professeurs titulaires, boursiers, M.E.R"})
 # A table of verified (sciper, OpenAlex author) links, checked by hand: columns
 # `sciper` and `openalex_id` (others are ignored). Its links are certainties for
 # the author disambiguation. Not exhaustive, and not versioned (`data/`).

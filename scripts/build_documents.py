@@ -9,9 +9,10 @@ scripts/fetch_researcher_works.py:
    record and OpenAlex work are one publication (matches.csv).
 2. Make the list of publications: one record per publication, the indexed types only
    (edi_pipeline.config), a preprint giving way to its published version.
-3. Look up the units Infoscience records on those publications (cached).
+3. Read EPFL's directory (LDAP): the units, and the people who are at EPFL now.
 4. Build the Publication, Professor and Unit documents; researchers' names are those
-   Infoscience gives them, and a researcher in no current unit is marked as not at EPFL.
+   Infoscience gives them; their unit, function and rank come from the directory, and
+   a researcher who is not in it is marked as not at EPFL.
 
 Output, in <data>/documents/: publications.jsonl, professors.jsonl, units.jsonl, one
 document per line. With --index, the publications, professors and units of the index
@@ -33,7 +34,8 @@ from edi_pipeline.documents import build_documents, publication_records, researc
 from edi_pipeline.download import download_openalex_by_authors, window_years
 from edi_pipeline.fetch.openalex import parse_work
 from edi_pipeline.fetch.orcid import fetch_orcid_map
-from edi_pipeline.pipeline import load_sources, load_units
+from edi_pipeline.fetch.directory import fetch_directory
+from edi_pipeline.pipeline import load_sources
 
 
 def main() -> None:
@@ -66,8 +68,8 @@ def main() -> None:
             works[work["id"]] = parse_work(work)
 
     records = publication_records(publications, works, authorships, matches)
-    units = load_units(code for record in records for code in record["sponsorship"])
-    documents = build_documents(records, researcher_names(publications.values()), units, fetch_orcid_map())
+    directory = fetch_directory()
+    documents = build_documents(records, researcher_names(publications.values()), directory, fetch_orcid_map())
     for name, docs in zip(("publications", "professors", "units"), documents):
         with open(out_dir / f"{name}.jsonl", "w", encoding="utf-8") as out:
             for doc in docs:
@@ -79,9 +81,11 @@ def main() -> None:
         for d in publication_docs)
     print(f"{len(publication_docs)} publications -> {out_dir / 'publications.jsonl'}: {dict(sources)}")
     print(f"{len(professors)} researchers -> {out_dir / 'professors.jsonl'}: "
-          f"{sum(bool(p.at_epfl) for p in professors)} at EPFL, {sum(not p.at_epfl for p in professors)} not")
+          f"{sum(bool(p.at_epfl) for p in professors)} at EPFL, {sum(not p.at_epfl for p in professors)} not, "
+          f"{sum(p.is_professor for p in professors)} professors")
+    codes = {code.upper() for record in records for code in record["sponsorship"]}
     print(f"{len(unit_docs)} units -> {out_dir / 'units.jsonl'} "
-          f"({sum(unit is None for unit in units.values())} of {len(units)} sponsorship codes are no current unit)")
+          f"({len(codes - set(directory['units']))} of {len(codes)} unit codes on publications are no current unit)")
 
     if args.index is not None:
         from epfl_data_index.index import delete_documents, index_documents

@@ -19,12 +19,7 @@ from epfl_data_index.models.publication import NestedPublication
 from epfl_data_index.models.relations import ProfessorUnit, UnitProfessor
 from epfl_data_index.models.unit import NestedUnit
 
-from edi_pipeline.config import (
-    DOCTORAL_SCHOOL_ACRONYM,
-    INDEXED_INFOSCIENCE_ENTITY,
-    INDEXED_OPENALEX_TYPES,
-    TEACHING_UNIT_SUFFIX,
-)
+from edi_pipeline.config import INDEXED_INFOSCIENCE_ENTITY, INDEXED_OPENALEX_TYPES, PROFESSOR_CLASSES
 from edi_pipeline.merge import publications as matcher
 
 logger = logging.getLogger(__name__)
@@ -156,38 +151,50 @@ def researcher_names(publications: Iterable[dict[str, Any]]) -> dict[str, tuple[
 def build_documents(
     records: Iterable[dict[str, Any]],
     names: dict[str, tuple[str, str]],
-    units: dict[str, dict[str, Any] | None],
+    directory: dict[str, Any],
     orcid_by_sciper: dict[str, str] | None = None,
 ) -> tuple[list[Publication], list[Professor], list[Unit]]:
     """The Publication, Professor and Unit documents of the index.
 
     `records` are `publication_records`, `names` are `researcher_names`,
-    `units` the result of `fetch.units.fetch_units` for the sponsorship codes
-    of the records (a code that is no current unit is None, or absent).
+    `directory` is `fetch.directory.fetch_directory`: EPFL's units, and the
+    accreditations of the people who are at EPFL now.
 
     Two unit relations, kept apart (see AGENTS.md): a publication's units
-    are those Infoscience records on it (`sponsorship`), a researcher's units
-    are those whose current member list holds them. A researcher in no
-    current unit's list has `at_epfl=False`: they have left, or, for a few
-    percent, sit in a unit that sponsors no publication.
-
-    A teaching unit (`TEACHING_UNIT_SUFFIX`) lists everyone who teaches in a
-    section, professors of other laboratories included, and a doctoral
-    program (a unit under `DOCTORAL_SCHOOL_ACRONYM`) its students and their
-    thesis directors: such a unit is a researcher's unit only if one of their
-    publications names it. Being on its list still counts as being at EPFL.
+    are those Infoscience records on it (`sponsorship`, acronyms that are
+    looked up in the directory; one that is no current unit is left out), a
+    researcher's units are those of their accreditations. The first
+    accreditation is their unit (`units`); the others (`secondary_units`) are
+    where they also teach or sit, which is not where they do their research.
 
     Every researcher with a kept publication gets a document of type
-    "professor". `is_professor` is true for the head of one of the units:
-    the units are those that sponsor publications, research units, whose
-    heads are professors; a professor who heads no such unit is missed.
+    "professor". From the directory: `at_epfl` (they have an entry),
+    `is_professor` (their rank class is one of `PROFESSOR_CLASSES`), their
+    function in each unit, their rank class (`class_acc`) and their email.
+    Their name is the one Infoscience gives them, also for those who left.
+
+    A unit gets a document when a kept publication names it or a kept
+    researcher has it as their unit. Its ID is `unit:<cf>`, or
+    `unit:code-<code>` for a unit with no centre financier.
     """
     records = sorted(records, key=lambda r: (-(r["year"] or 0), r["id"]))
     orcid_by_sciper = orcid_by_sciper or {}
-    current = {acronym: unit for acronym, unit in units.items() if unit and unit.get("cf")}
+    all_units: dict[str, dict[str, Any]] = directory["units"]
+    people: dict[str, list[dict[str, Any]]] = directory["people"]
+
+    def unit_id(unit: dict[str, Any]) -> str:
+        return f"unit:{unit['cf']}" if unit["cf"] else f"unit:code-{unit['code']}"
 
     def nested_unit(unit: dict[str, Any], cls=NestedUnit, **extra):
-        return cls(id=f"unit:{unit['cf']}", name=unit["name"], cf=unit["cf"], unit_name=unit["name"], **extra)
+        ancestors = [all_units.get(acronym) for acronym in unit["path"][1:3]]
+        level_2, level_3 = (ancestors + [None, None])[:2]
+        return cls(
+            id=unit_id(unit), name=unit["name"], cf=unit["cf"], unit_code=unit["code"], acronym=unit["acronym"],
+            unit_name=unit["name"], unit_type=unit["type"],
+            cf_level_2=(level_2 or {}).get("cf"), cf_level_3=(level_3 or {}).get("cf"),
+            acronym_level_2=(level_2 or {}).get("acronym"), acronym_level_3=(level_3 or {}).get("acronym"),
+            **extra,
+        )
 
     def person(sciper: str) -> tuple[str, str, str]:
         first, last = names.get(sciper, ("", f"sciper {sciper}"))
@@ -203,18 +210,13 @@ def build_documents(
             title=record["title"], year=record["year"], doi=record["doi"],
         )
 
-    heads = {unit["head"]["sciper"] for unit in current.values() if (unit.get("head") or {}).get("sciper")}
-    membership: dict[str, list[tuple[dict[str, Any], str | None]]] = defaultdict(list)
-    for unit in current.values():
-        for member in unit.get("members") or []:
-            membership[member["sciper"]].append((unit, member.get("position")))
-
     publications: list[Publication] = []
     by_researcher: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_unit: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for record in records:
         authors = [nested_professor(sciper) for sciper in sorted(record["scipers"])]
-        record_units = [current[code] for code in dict.fromkeys(record["sponsorship"]) if code in current]
+        codes = dict.fromkeys(code.upper() for code in record["sponsorship"])
+        record_units = [all_units[code] for code in codes if code in all_units]
         parts = [part for part in (record["title"], (record["abstract"] or "").strip()) if part]
         if authors:
             parts.append("Authors: " + ", ".join(author.name for author in authors))
@@ -240,54 +242,44 @@ def build_documents(
         for unit in record_units:
             by_unit[unit["acronym"]].append(record)
 
-    def is_their_unit(sciper: str, unit: dict[str, Any]) -> bool:
-        teaching = (unit["acronym"] or "").upper().endswith(TEACHING_UNIT_SUFFIX)
-        doctoral = DOCTORAL_SCHOOL_ACRONYM in (unit.get("unit_path") or [])[:-1]
-        if not (teaching or doctoral):
-            return True
-        return any(unit["acronym"] in record["sponsorship"] for record in by_researcher.get(sciper, ()))
-
     professors: list[Professor] = []
+    members: dict[str, list[tuple[str, str | None]]] = defaultdict(list)
     for sciper in sorted(by_researcher):
         first, last, full = person(sciper)
-        own_units = [
-            nested_unit(unit, ProfessorUnit, role=position)
-            for unit, position in membership.get(sciper, []) if is_their_unit(sciper, unit)
-        ]
+        accreditations = [a for a in people.get(sciper, []) if a["unit"] in all_units]
+        linked = [nested_unit(all_units[a["unit"]], ProfessorUnit, role=a["title"]) for a in accreditations]
+        main = accreditations[0] if accreditations else None
+        if main:
+            members[main["unit"]].append((sciper, main["title"]))
         own_publications = [nested_publication(record) for record in by_researcher[sciper]]
         text = [f"Researcher {full}"]
-        if own_units:
-            text.append("Units: " + ", ".join(unit.name for unit in own_units if unit.name))
+        if linked:
+            text.append("Unit: " + (linked[0].name or linked[0].acronym or ""))
         titles = [publication.title for publication in own_publications if publication.title]
         if titles:
             text.append("Publications: " + " | ".join(titles))
         professors.append(Professor(
             id=f"professor:{sciper}", name=full, text="\n".join(text), sciper=sciper,
             firstname=first or None, lastname=last, orcid=orcid_by_sciper.get(sciper),
-            is_professor=sciper in heads, at_epfl=sciper in membership,
-            units=own_units, publications=own_publications,
+            email=main["email"] if main else None, url=f"mailto:{main['email']}" if main and main["email"] else None,
+            class_acc=main["user_class"] if main else None,
+            is_professor=any(a["user_class"] in PROFESSOR_CLASSES for a in people.get(sciper, [])),
+            at_epfl=sciper in people,
+            units=linked[:1], secondary_units=linked[1:], publications=own_publications,
         ))
 
     unit_documents: list[Unit] = []
-    for acronym in sorted(current):
-        unit = current[acronym]
-        members = [
-            nested_professor(member["sciper"], UnitProfessor, role=member.get("position"))
-            for member in unit.get("members") or []
-            if member["sciper"] in by_researcher and is_their_unit(member["sciper"], unit)
-        ]
+    for acronym in sorted(set(by_unit) | set(members)):
+        unit = all_units[acronym]
+        nested = nested_unit(unit)
         unit_publications = [nested_publication(record) for record in by_unit.get(acronym, [])]
-        if not members and not unit_publications:
-            continue
-        path = unit.get("unit_path") or []
         text = [unit["name"] or acronym]
         titles = [publication.title for publication in unit_publications if publication.title]
         if titles:
             text.append("Publications: " + " | ".join(titles))
         unit_documents.append(Unit(
-            id=f"unit:{unit['cf']}", name=unit["name"] or acronym, text="\n".join(text), cf=unit["cf"],
-            unit_name=unit["name"], acronym_level_2=path[1] if len(path) > 1 else None,
-            acronym_level_3=path[2] if len(path) > 2 else None,
-            professors=members, publications=unit_publications,
+            **nested.model_dump(exclude={"type", "name"}), name=unit["name"] or acronym, text="\n".join(text),
+            professors=[nested_professor(sciper, UnitProfessor, role=role) for sciper, role in members.get(acronym, [])],
+            publications=unit_publications,
         ))
     return publications, professors, unit_documents
