@@ -1,4 +1,4 @@
-"""Load environment settings for the scripts that run the pipeline.
+"""Load environment settings for the command that runs the pipeline.
 
 Libraries only read `os.environ`; loading files is the job of the program
 that runs. Two files are read, and a variable already set (in the shell, or

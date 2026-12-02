@@ -1,8 +1,8 @@
 """Author disambiguation with setmatch: which author profiles are the same person.
 
 Builds setmatch's inputs from the pipeline's records, runs `setmatch.resolve`
-and keeps the clusters anchored on a sciper (see AGENTS.md, *Planned
-pipeline*, steps 3 and 4).
+and keeps the clusters anchored on a sciper (see edi_pipeline/AGENTS.md, *The
+pipeline's plan*, steps 3 and 4).
 
 Profiles, one per source:
 

@@ -1,4 +1,4 @@
-"""The pipeline's steps, as the scripts chain them (see AGENTS.md, *Planned pipeline*).
+"""What the pipeline's steps are made of; `steps.py` chains them (plan: AGENTS.md next to this file).
 
 1. `load_sources`: Infoscience publications and OpenAlex works of the window.
 2. `match_publications`: which records of the two sources are the same work.

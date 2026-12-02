@@ -160,7 +160,7 @@ def build_documents(
     `directory` is `fetch.directory.fetch_directory`: EPFL's units, and the
     accreditations of the people who are at EPFL now.
 
-    Two unit relations, kept apart (see AGENTS.md): a publication's units
+    Two unit relations, kept apart (see edi_pipeline/AGENTS.md): a publication's units
     are those Infoscience records on it (`sponsorship`, acronyms that are
     looked up in the directory; one that is no current unit is left out), a
     researcher's units are those of their accreditations. The first
