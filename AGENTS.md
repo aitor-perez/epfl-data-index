@@ -55,7 +55,7 @@ The client reads the environment and loads no file; a program that uses it calls
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENSEARCH_EMBEDDING_MODEL_ID` | `77D-56ABnEX0QP_uqWw7` | OpenSearch text-embedding model ID. |
-| `OPENSEARCH_INDEX_NAME` | `shared_test_260928` | Default index name used when `index_name` is not passed explicitly. |
+| `OPENSEARCH_INDEX_NAME` | `shared_test` | The index's name, used when `index_name` is not passed explicitly: an alias of the dated index in use (`shared_test_<YYYYMMDD>_<HHMM>`). Until 2 December 2026 the index was the plain index `shared_test_260928`. |
 
 ## Architecture (`src/epfl_data_index/`)
 
@@ -103,7 +103,7 @@ To its users the index is one thing with one name (`OPENSEARCH_INDEX_NAME`); the
 
 ## Notes
 
-- All search and index functions accept an optional `index_name` parameter; they default to the value of `OPENSEARCH_INDEX_NAME` (or `shared_test_260928` if it is not set).
+- All search and index functions accept an optional `index_name` parameter; they default to the value of `OPENSEARCH_INDEX_NAME` (or `shared_test` if it is not set).
 - Run tests with `python -m pytest tests/`.
 - Rebuild and reindex the publications, researchers and units with `edi-pipeline run --index` (about 2.5 h for 2021–2026 from a partly cold cache).
 - Both packages are in the wheel. The client's dependencies are the default ones; the pipeline's are the `pipeline` extra (`pip install -e ".[pipeline]"`: `ldap3`, `openai`, `requests`), plus `setmatch` from its own checkout for `edi-pipeline resolve`. `tests/test_edi_pipeline.py` is offline, with HTTP monkeypatched.

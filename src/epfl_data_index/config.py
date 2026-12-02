@@ -3,7 +3,7 @@ import os
 
 OPTIONAL_ENV_DEFAULTS = {
     "OPENSEARCH_EMBEDDING_MODEL_ID": "77D-56ABnEX0QP_uqWw7",
-    "OPENSEARCH_INDEX_NAME": "shared_test_260928",
+    "OPENSEARCH_INDEX_NAME": "shared_test",
 }
 
 

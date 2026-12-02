@@ -34,7 +34,7 @@ The library reads the environment; it does not load `.env` itself. In a script o
 from dotenv import load_dotenv; load_dotenv()
 ```
 
-Two optional variables: `OPENSEARCH_INDEX_NAME` (the index, default `shared_test_260928`) and `OPENSEARCH_EMBEDDING_MODEL_ID`.
+Two optional variables: `OPENSEARCH_INDEX_NAME` (the index, default `shared_test`) and `OPENSEARCH_EMBEDDING_MODEL_ID`.
 
 ## What is in the index
 
