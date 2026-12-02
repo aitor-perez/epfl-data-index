@@ -9,7 +9,9 @@ documents of `epfl_data_index.models`, ready for `index_documents`.
 """
 from __future__ import annotations
 
+import html
 import logging
+import re
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
@@ -25,6 +27,20 @@ from edi_pipeline.merge import publications as matcher
 logger = logging.getLogger(__name__)
 
 INFOSCIENCE, OPENALEX = "infoscience", "openalex"
+
+# An HTML or MathML tag: "<i>", "</sub>", "<mml:mi mathvariant=...>". Not a bare "<" ("z < 6").
+_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s[^<>]*)?/?>")
+
+
+def clean_text(raw: str | None) -> str | None:
+    """A title or abstract as plain text: no tags, no HTML entities, single spaces.
+
+    'α‐FAPbI\n   <sub>3</sub>\n   Microcrystals &amp; more' -> 'α‐FAPbI 3 Microcrystals & more'
+    A tag stuck to its neighbours leaves no space: 'Er<sup>3+</sup>' -> 'Er3+'.
+    """
+    if not raw:
+        return raw
+    return " ".join(html.unescape(_TAG.sub("", raw)).split())
 
 
 def publication_records(
@@ -51,6 +67,8 @@ def publication_records(
       and takes the preprint's researchers. A preprint with no published
       version among the records is kept as it is.
 
+    Titles and abstracts are given as plain text (`clean_text`).
+
     A record is {id, title, abstract, year, doi, type, is_preprint,
     infoscience_url, openalex_url, written_at, sponsorship, scipers,
     author_names}; `id` is the Infoscience uuid, or the OpenAlex work ID
@@ -74,8 +92,8 @@ def publication_records(
         kind = publication.get("type") or ""
         records.append({
             "id": uuid,
-            "title": publication.get("title") or (work or {}).get("title"),
-            "abstract": publication.get("abstract") or (work or {}).get("abstract"),
+            "title": clean_text(publication.get("title") or (work or {}).get("title")),
+            "abstract": clean_text(publication.get("abstract") or (work or {}).get("abstract")),
             "year": publication.get("year") or (work or {}).get("year"),
             "doi": publication.get("doi") or (work or {}).get("doi"),
             "type": kind,
@@ -93,8 +111,8 @@ def publication_records(
             continue
         records.append({
             "id": work_id.rsplit("/", 1)[-1],
-            "title": work.get("title"),
-            "abstract": work.get("abstract"),
+            "title": clean_text(work.get("title")),
+            "abstract": clean_text(work.get("abstract")),
             "year": work.get("year"),
             "doi": work.get("doi"),
             "type": work["type"],

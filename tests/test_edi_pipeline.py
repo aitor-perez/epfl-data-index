@@ -450,6 +450,30 @@ def test_must_links_from_the_verified_table_and_orcid(tmp_path):
     assert out.values.tolist() == [["sciper_123456", "infoscience", "A1", "openalex"]]
 
 
+def test_a_link_refused_by_hand_wins_and_keeps_the_profile_out_of_the_cluster(tmp_path):
+    from edi_pipeline.merge import authors
+
+    table = tmp_path / "refused.csv"
+    table.write_text("sciper,openalex_id\n123456,https://openalex.org/A1\n123456,A9\n", encoding="utf-8")
+    refused = authors.read_refused_links(table)
+    assert refused == [("123456", "A1"), ("123456", "A9")]
+    assert authors.read_refused_links(tmp_path / "absent.csv") == []
+
+    pub = parse_publication(_item([{"value": "Bierlaire, Michel", "authority": UUID_A}]))
+    work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None)])
+    # The verified table says the opposite: the refusal wins. A9 is not in the run.
+    assert authors.must_links([work], ["123456"], verified_links=[("123456", "A1")], refused_links=refused).empty
+    assert authors.cannot_links([work], ["123456"], refused).values.tolist() == [
+        ["sciper_123456", "infoscience", "A1", "openalex"]]
+
+    def clusters(**options):
+        out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1, **options)
+        return authors.kept_clusters(out.partition, out.pair_probabilities)
+
+    assert clusters()[0]["openalex"] == ["A1"]
+    assert clusters(verified_links=[("123456", "A1")], refused_links=refused)[0]["openalex"] == []
+
+
 def test_resolve_authors_keeps_sciper_anchored_clusters():
     from edi_pipeline.merge import authors
 
@@ -798,3 +822,13 @@ def test_cli_passes_its_arguments_to_the_steps(monkeypatch):
         ("index", (Path("data"), "trial"), {}),
         ("run", (None, Path("data"), False), {**judge, "judge": True, "to_index": True, "index_name": None}),
     ]
+
+
+def test_titles_and_abstracts_become_plain_text():
+    from edi_pipeline.documents import clean_text
+
+    assert clean_text("α‐FAPbI\n      <sub>3</sub>\n      Microcrystals") == "α‐FAPbI 3 Microcrystals"
+    assert clean_text("Emission of Er<sup>3+</sup> &amp; <i>Euclid</i>") == "Emission of Er3+ & Euclid"
+    assert clean_text('<mml:math display="inline"><mml:mi>x</mml:mi></mml:math> at 6.6 &lt; z &lt; 7') == "x at 6.6 < z < 7"
+    assert clean_text("p < 0.05 and a <b") == "p < 0.05 and a <b"   # a bare "<" is no tag
+    assert clean_text(None) is None and clean_text("") == ""

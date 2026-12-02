@@ -65,6 +65,10 @@ PROFESSOR_CLASSES = frozenset({"Corps professoral", "Professeurs titulaires, bou
 # `sciper` and `openalex_id` (others are ignored). Its links are certainties for
 # the author disambiguation. Not exhaustive, and not versioned (`data/`).
 VERIFIED_LINKS_FILE = os.getenv("EDI_VERIFIED_LINKS_FILE", "data/sciper_openalex.csv")
+# The opposite table, same columns: (sciper, OpenAlex author) pairs that are *not* one
+# person. For correcting by hand a profile the disambiguation gives to the wrong
+# researcher. A pair listed here wins over the verified table and over a shared ORCID.
+REFUSED_LINKS_FILE = os.getenv("EDI_REFUSED_LINKS_FILE", "data/sciper_not_openalex.csv")
 # From this many authors on, setmatch keeps of a publication only the authors who also
 # appear in a smaller one, and the researchers with a sciper (its
 # large_publication_authors): the collaboration papers otherwise take hours.

@@ -178,7 +178,19 @@ def read_verified_links(path: str | os.PathLike[str] | None = None) -> list[tupl
     The table (`config.VERIFIED_LINKS_FILE`) has a `sciper` and an
     `openalex_id` column, the latter as an ID or as its URL.
     """
-    file = Path(path or config.VERIFIED_LINKS_FILE)
+    return _read_links(Path(path or config.VERIFIED_LINKS_FILE))
+
+
+def read_refused_links(path: str | os.PathLike[str] | None = None) -> list[tuple[str, str]]:
+    """(sciper, OpenAlex author ID) pairs that are not one person, or none when there is no file.
+
+    Same columns as the verified table, in `config.REFUSED_LINKS_FILE`: the
+    corrections made by hand when a profile went to the wrong researcher.
+    """
+    return _read_links(Path(path or config.REFUSED_LINKS_FILE))
+
+
+def _read_links(file: Path) -> list[tuple[str, str]]:
     if not file.exists():
         return []
     with open(file, encoding="utf-8-sig", newline="") as lines:
@@ -195,6 +207,7 @@ def must_links(
     orcid_by_sciper: dict[str, str] | None = None,
     verified_links: Iterable[tuple[str, str]] = (),
     confirmed_orcids_only: bool = True,
+    refused_links: Iterable[tuple[str, str]] = (),
 ) -> pd.DataFrame:
     """Every `must_link` pair (sciper profile, OpenAlex author) of a run.
 
@@ -203,7 +216,9 @@ def must_links(
     its ends are profiles of the run. An OpenAlex author that the two sources
     together give to two scipers is left out with a warning, and its pairs
     with it: two scipers are two people, so one of the links is wrong, and
-    setmatch would refuse the contradiction.
+    setmatch would refuse the contradiction. A pair of `refused_links` (the
+    corrections made by hand, see `cannot_links`) is never a must-link,
+    whatever the table or the ORCIDs say.
     """
     works = list(works)
     present = {str(sciper) for sciper in scipers}
@@ -222,6 +237,10 @@ def must_links(
             (sciper.removeprefix("sciper_"), author)
             for sciper, author in zip(by_orcid["profile_id_1"], by_orcid["profile_id_2"])
         )
+    for sciper, author in sorted(pairs & set(refused_links)):
+        logger.warning("sciper %s and OpenAlex author %s are linked by the table or an ORCID, "
+                       "and refused by hand: not linked", sciper, author)
+    pairs -= set(refused_links)
     owners: dict[str, set[str]] = {}
     for sciper, author in pairs:
         owners.setdefault(author, set()).add(sciper)
@@ -239,6 +258,26 @@ def must_links(
     return pd.DataFrame(rows, columns=PAIR_COLUMNS)
 
 
+def cannot_links(
+    works: Iterable[dict[str, Any]], scipers: Iterable[str], refused_links: Iterable[tuple[str, str]],
+) -> pd.DataFrame:
+    """The `cannot_link` pairs of a run: the refused links whose two ends are profiles of the run.
+
+    setmatch then never puts that OpenAlex author in that sciper's cluster,
+    directly or through other profiles.
+    """
+    present = {str(sciper) for sciper in scipers}
+    authors_present = {
+        profile for work in works for authorship in work.get("authorships") or []
+        if (profile := _openalex_author(authorship)[0])
+    }
+    rows = [
+        (f"sciper_{sciper}", INFOSCIENCE, author, OPENALEX)
+        for sciper, author in sorted(set(refused_links)) if sciper in present and author in authors_present
+    ]
+    return pd.DataFrame(rows, columns=PAIR_COLUMNS)
+
+
 def resolve_authors(
     publications: list[dict[str, Any]],
     works: list[dict[str, Any]],
@@ -246,6 +285,7 @@ def resolve_authors(
     orcid_by_sciper: dict[str, str] | None = None,
     confirmed_orcids_only: bool = True,
     verified_links: Iterable[tuple[str, str]] = (),
+    refused_links: Iterable[tuple[str, str]] = (),
     **resolve_options: Any,
 ) -> setmatch.ResolveResult:
     """Run setmatch on the given records; `resolve_options` go to `setmatch.resolve` as they are.
@@ -255,7 +295,8 @@ def resolve_authors(
     (one person under two scipers), setmatch does not merge them: it lists the
     pair in its `review_distinct` frame. Shared ORCIDs (`orcid_by_sciper`) and
     the verified links (`verified_links`, from `read_verified_links`) become
-    `must_link` pairs (see `must_links`). Publications of
+    `must_link` pairs (see `must_links`), and the links refused by hand
+    (`refused_links`, from `read_refused_links`) `cannot_link` pairs. Publications of
     `config.LARGE_PUBLICATION_AUTHORS` authors or more count only for their
     authors who also appear in a smaller publication, and for the scipers
     (setmatch's `large_publication_authors`). Without a `judge` option it is
@@ -264,18 +305,21 @@ def resolve_authors(
     publications_frame, authorships_frame, matches_frame = setmatch_frames(publications, works, matches)
     scipers = sorted({a["sciper"] for p in publications for a in p["authors"] if a.get("sciper")})
     distinct = pd.DataFrame({"profile_id": [f"sciper_{s}" for s in scipers], "source": INFOSCIENCE})
-    must_link = must_links(works, scipers, orcid_by_sciper, verified_links, confirmed_orcids_only)
+    refused_links = list(refused_links)
+    must_link = must_links(works, scipers, orcid_by_sciper, verified_links, confirmed_orcids_only, refused_links)
+    cannot_link = cannot_links(works, scipers, refused_links)
     logger.info(
         "setmatch: %d publications, %d authorships, %d profiles, %d publication matches, "
-        "%d distinct profiles (scipers), %d must-link pairs",
+        "%d distinct profiles (scipers), %d must-link pairs, %d cannot-link pairs",
         len(publications_frame), len(authorships_frame),
         len(authorships_frame.drop_duplicates(["profile_id", "source"])), len(matches_frame),
-        len(distinct), len(must_link),
+        len(distinct), len(must_link), len(cannot_link),
     )
     resolve_options.setdefault("large_publication_authors", config.LARGE_PUBLICATION_AUTHORS)
     return setmatch.resolve(
         publications_frame, authorships_frame,
-        publication_matches=matches_frame, must_link=must_link, distinct=distinct, **resolve_options,
+        publication_matches=matches_frame, must_link=must_link, cannot_link=cannot_link, distinct=distinct,
+        **resolve_options,
     )
 
 
