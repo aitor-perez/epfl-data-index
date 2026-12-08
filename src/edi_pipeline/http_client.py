@@ -53,6 +53,13 @@ def get_json(url: str, headers: dict[str, str] | None = None) -> Any:
                 logger.warning("HTTP %s for %s — retrying in %.0fs", response.status_code, url, wait)
                 time.sleep(wait)
                 continue
+            challenge = response.headers.get("x-amzn-waf-action")
+            if challenge:
+                # The site's firewall takes us for a robot and wants a person to pass a test.
+                # Nothing a retry can answer, and nothing to work around: stop and say so.
+                raise RuntimeError(
+                    f"GET {url}: the site asks for human verification (firewall action {challenge!r}). "
+                    "The download cannot go on; wait, or ask the site's team for access by program.")
             if 400 <= response.status_code < 500:
                 # A malformed or unauthorized request stays so: fail now instead of retrying for minutes.
                 raise RuntimeError(f"GET {url} failed: HTTP {response.status_code} {response.text[:200]}")

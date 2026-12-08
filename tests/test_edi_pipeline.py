@@ -955,3 +955,19 @@ def test_a_namesakes_profile_is_set_aside_on_two_signs():
     # EPFL's ORCID service says who the researcher is: it wins over the main profile.
     found = pipeline.namesake_profiles(rows, works, matched, {"1": other, "2": mine})
     assert set(found) == {"B-only"}
+
+
+def test_a_firewall_challenge_stops_the_download_at_once(monkeypatch):
+    from edi_pipeline import http_client
+
+    class _Challenge:
+        status_code = 405
+        headers = {"x-amzn-waf-action": "captcha"}
+        text = "<!DOCTYPE html><title>Human Verification</title>"
+
+    calls = []
+    monkeypatch.setattr(http_client.requests, "get", lambda *a, **k: calls.append(a) or _Challenge())
+    monkeypatch.setattr(http_client.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="human verification"):
+        http_client.get_json("https://infoscience.epfl.ch/server/api/x")
+    assert len(calls) == 1   # not retried
