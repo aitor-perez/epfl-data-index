@@ -15,7 +15,8 @@ versioned):
         The table listeprof used, checked by hand there. One person.
 
 Our own findings, each with its `reason`, are in `config.FINDINGS_DIR`
-(`edi_pipeline/links`, versioned with the code):
+(`data/findings`). They name people, so they are kept out of this repository,
+in a private one of their own:
 
     infoscience.csv          profile_id_1, profile_id_2, same_person, reason
         Two Infoscience profiles.
@@ -33,9 +34,9 @@ Our own findings, each with its `reason`, are in `config.FINDINGS_DIR`
         Infoscience; the pipeline does not wait for the correction.
 
 `same_person` is `yes` or `no`. Profiles are named as the pipeline names them: an OpenAlex
-author ID (`A5065125027`, or its URL); for Infoscience a sciper (`270859`
-or `sciper_270859`), a person record (`uuid_<UUID>`) or a name with neither
-(`ext_Li_Ching-Hua`). Other columns are ignored.
+author ID (`A5012345678`, or its URL); for Infoscience a sciper (`123456`
+or `sciper_123456`), a person record (`uuid_<UUID>`) or a name with neither
+(`ext_Doe_Jane`). Other columns are ignored.
 """
 from __future__ import annotations
 

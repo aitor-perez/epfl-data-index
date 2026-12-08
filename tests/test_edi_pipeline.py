@@ -51,7 +51,7 @@ def test_parse_publication_authority_forms():
     pub = parse_publication(_item([
         {"value": "Linked, With Sciper", "authority": UUID_A},
         {"value": "Linked, No Sciper", "authority": UUID_B},
-        {"value": "Pending, Link", "authority": "will be referenced::SCIPER-ID::365358"},
+        {"value": "Pending, Link", "authority": "will be referenced::SCIPER-ID::999001"},
         {"value": "External, Author"},
     ]))
     assert pub["doi"] == "10.1/abc"
@@ -59,7 +59,7 @@ def test_parse_publication_authority_forms():
     assert pub["authors"] == [
         {"name": "Linked, With Sciper", "sciper": "123456", "authority": UUID_A},
         {"name": "Linked, No Sciper", "sciper": None, "authority": UUID_B},
-        {"name": "Pending, Link", "sciper": "365358", "authority": None},
+        {"name": "Pending, Link", "sciper": "999001", "authority": None},
         {"name": "External, Author", "sciper": None, "authority": None},
     ]
 
@@ -205,10 +205,10 @@ def test_publications_of():
 
     pubs = [
         pub("by-uuid", (None, UUID_B)),
-        pub("by-pending-sciper", ("365358", None)),
+        pub("by-pending-sciper", ("999001", None)),
         pub("other", ("999999", UUID_A), (None, None)),
     ]
-    kept = infoscience.publications_of(pubs, authorities=[UUID_B], scipers=[365358])
+    kept = infoscience.publications_of(pubs, authorities=[UUID_B], scipers=[999001])
     assert [p["uuid"] for p in kept] == ["by-uuid", "by-pending-sciper"]
 
 
@@ -350,18 +350,18 @@ def test_directory_units_and_accreditations():
     unit = directory.parse_unit("ou=transp-or,ou=iic,ou=enac,o=epfl,c=ch", {
         "ou": ["TRANSP-OR", "Laboratoire transport et mobilité"], "cn": ["transp-or"],
         "description": ["Laboratoire transport et mobilité"], "businessCategory": ["Laboratoire"],
-        "accountingNumber": ["0948"], "uniqueIdentifier": ["11418"], "unitManager": ["118332"],
+        "accountingNumber": ["0948"], "uniqueIdentifier": ["11418"], "unitManager": ["999002"],
     })
     assert unit == {"acronym": "TRANSP-OR", "name": "Laboratoire transport et mobilité", "type": "Laboratoire",
-                    "cf": "948", "code": "11418", "head": "118332", "path": ["EPFL", "ENAC", "IIC", "TRANSP-OR"]}
+                    "cf": "948", "code": "11418", "head": "999002", "path": ["EPFL", "ENAC", "IIC", "TRANSP-OR"]}
     # A doctoral program has no centre financier.
     assert directory.parse_unit("ou=edic,ou=edoc,ou=etu,o=epfl,c=ch", {"uniqueIdentifier": ["50238"]})["cf"] is None
 
-    entry = directory.parse_accreditation("cn=Michel Bierlaire,ou=edma-ens,ou=avp-dle-edoc,ou=vpe-avp-dle,o=epfl,c=ch", {
-        "uniqueIdentifier": ["118332"], "EPFLAccredOrder": 2, "title": ["Professeur ordinaire"],
-        "userClass": ["Corps professoral"], "mail": ["x@epfl.ch"], "givenName": ["Michel"], "sn": ["Bierlaire"],
+    entry = directory.parse_accreditation("cn=Marie Dupont,ou=edma-ens,ou=avp-dle-edoc,ou=vpe-avp-dle,o=epfl,c=ch", {
+        "uniqueIdentifier": ["999002"], "EPFLAccredOrder": 2, "title": ["Professeur ordinaire"],
+        "userClass": ["Corps professoral"], "mail": ["x@epfl.ch"], "givenName": ["Marie"], "sn": ["Dupont"],
     })
-    assert (entry["sciper"], entry["unit"], entry["order"], entry["user_class"]) == ("118332", "EDMA-ENS", 2, "Corps professoral")
+    assert (entry["sciper"], entry["unit"], entry["order"], entry["user_class"]) == ("999002", "EDMA-ENS", 2, "Corps professoral")
     assert directory.parse_accreditation("cn=x,ou=y,o=epfl,c=ch", {}) is None
 
 
@@ -398,14 +398,14 @@ def test_setmatch_frames_and_must_links():
     from edi_pipeline.merge import authors
 
     pub = parse_publication(_item([
-        {"value": "Bierlaire, Michel", "authority": UUID_A},   # sciper 123456
+        {"value": "Dupont, Marie", "authority": UUID_A},   # sciper 123456
         {"value": "Linked, No Sciper", "authority": UUID_B},
         {"value": "External, Author"},
     ]))
     orcid = "0000-0001-2345-6789"
     work = _oa_work("W1", [
-        ("A1", "Michel Bierlaire", f"https://orcid.org/{orcid}", orcid),           # publisher-confirmed
-        ("A2", "M. Bierlaire", f"https://orcid.org/{orcid}", None),                # assigned by OpenAlex only
+        ("A1", "Marie Dupont", f"https://orcid.org/{orcid}", orcid),           # publisher-confirmed
+        ("A2", "M. Dupont", f"https://orcid.org/{orcid}", None),                # assigned by OpenAlex only
         (None, "External Author", None, None),
     ])
     pubs, auths, matches = authors.setmatch_frames([pub], [work], [("pub-1", work["id"]), ("pub-1", "unknown-work")])
@@ -432,8 +432,8 @@ def test_link_evidence_is_read_from_one_file_per_source(tmp_path):
 
     folder = _links_folder(
         tmp_path,
-        listeprof="sciper,openalex_id,display_name\n123456,https://openalex.org/A1,Michel Bierlaire\n654321,A4,Other\n",
-        infoscience="profile_id_1,profile_id_2,same_person,reason\n123456,ext_Bierlaire_M,yes,same lab\n",
+        listeprof="sciper,openalex_id,display_name\n123456,https://openalex.org/A1,Marie Dupont\n654321,A4,Other\n",
+        infoscience="profile_id_1,profile_id_2,same_person,reason\n123456,ext_Dupont_M,yes,same lab\n",
         openalex="profile_id_1,profile_id_2,same_person,reason\nA1,https://openalex.org/A7,no,namesake\n",
         infoscience_openalex="infoscience_id,openalex_id,same_person,reason\nsciper_123456,A9,no,physicist\n",
         infoscience_authors=(
@@ -443,7 +443,7 @@ def test_link_evidence_is_read_from_one_file_per_source(tmp_path):
     )
     assert links.read_listeprof(folder) == [("123456", "A1"), ("654321", "A4")]
     assert links.read_known_pairs(folder) == [
-        (("sciper_123456", "infoscience"), ("ext_Bierlaire_M", "infoscience"), True),
+        (("sciper_123456", "infoscience"), ("ext_Dupont_M", "infoscience"), True),
         (("A1", "openalex"), ("A7", "openalex"), False),
         (("sciper_123456", "infoscience"), ("A9", "openalex"), False),
     ]
@@ -462,16 +462,16 @@ def test_authors_attached_to_the_wrong_person_are_read_as_who_they_are():
     publication = {"url": "https://infoscience.epfl.ch/handle/20.500.14299/777", "authors": [
         {"name": "Li, Hua", "sciper": "123456", "authority": UUID_A},       # a stranger with Tang's sciper
         {"name": "Tang, Li", "sciper": None, "authority": None},           # Tang, without it
-        {"name": "Frossard, P.", "sciper": "123456", "authority": UUID_A}, # a colleague with Tang's sciper
+        {"name": "Colleague, P.", "sciper": "123456", "authority": UUID_A}, # a colleague with Tang's sciper
         {"name": "Fixed, Since", "sciper": "111111", "authority": UUID_B}, # Infoscience corrected it meanwhile
     ]}
     links.correct_authors(publication, {
         ("777", "Li, Hua"): ("123456", None), ("777", "Tang, Li"): (None, "123456"),
-        ("777", "Frossard, P."): ("123456", "101475"), ("777", "Fixed, Since"): ("123456", None),
+        ("777", "Colleague, P."): ("123456", "999003"), ("777", "Fixed, Since"): ("123456", None),
         ("888", "Tang, Li"): ("123456", None),                               # another record
     })
     assert [(a["name"], a["sciper"], a["authority"]) for a in publication["authors"]] == [
-        ("Li, Hua", None, None), ("Tang, Li", "123456", None), ("Frossard, P.", "101475", None),
+        ("Li, Hua", None, None), ("Tang, Li", "123456", None), ("Colleague, P.", "999003", None),
         ("Fixed, Since", "111111", UUID_B),
     ]
 
@@ -481,11 +481,11 @@ def test_link_constraints_from_every_source_of_evidence():
 
     orcid = "0000-0001-2345-6789"
     work = _oa_work("W1", [
-        ("A1", "Michel Bierlaire", None, None), ("A2", "Somebody", None, None),
-        ("A4", "Other One", f"https://orcid.org/{orcid}", orcid), ("A5", "M Bierlaire", None, None),
+        ("A1", "Marie Dupont", None, None), ("A2", "Somebody", None, None),
+        ("A4", "Other One", f"https://orcid.org/{orcid}", orcid), ("A5", "M Dupont", None, None),
     ])
     I, O = "infoscience", "openalex"
-    profiles = {("sciper_123456", I), ("sciper_654321", I), ("ext_Bierlaire_M", I),
+    profiles = {("sciper_123456", I), ("sciper_654321", I), ("ext_Dupont_M", I),
                 ("A1", O), ("A2", O), ("A4", O), ("A5", O)}
     listeprof = [("123456", "A1"), ("123456", "A3"), ("999999", "A2"), ("654321", "A4")]  # A3, 999999: not in the run
 
@@ -499,22 +499,22 @@ def test_link_constraints_from_every_source_of_evidence():
 
     known = [
         (("sciper_123456", I), ("A1", O), False),                 # against listeprof: our finding wins
-        (("sciper_123456", I), ("ext_Bierlaire_M", I), True),
-        (("A5", O), ("ext_Bierlaire_M", I), True),                # given in any order
+        (("sciper_123456", I), ("ext_Dupont_M", I), True),
+        (("A5", O), ("ext_Dupont_M", I), True),                # given in any order
         (("sciper_123456", I), ("sciper_654321", I), True),       # two scipers: reported, not linked
         (("sciper_123456", I), ("A99", O), False),                # not in the run
     ]
     must, cannot = authors.link_constraints(profiles, [work], listeprof_links=listeprof, known_pairs=known)
     assert must.values.tolist() == [
-        ["ext_Bierlaire_M", I, "A5", O], ["ext_Bierlaire_M", I, "sciper_123456", I], ["sciper_654321", I, "A4", O]]
+        ["ext_Dupont_M", I, "A5", O], ["ext_Dupont_M", I, "sciper_123456", I], ["sciper_654321", I, "A4", O]]
     assert cannot.values.tolist() == [["sciper_123456", I, "A1", O]]
 
 
 def test_a_pair_known_not_to_be_one_person_stays_out_of_the_cluster():
     from edi_pipeline.merge import authors
 
-    pub = parse_publication(_item([{"value": "Bierlaire, Michel", "authority": UUID_A}]))
-    work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None)])
+    pub = parse_publication(_item([{"value": "Dupont, Marie", "authority": UUID_A}]))
+    work = _oa_work("W1", [("A1", "Marie Dupont", None, None)])
 
     def clusters(**options):
         out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1, **options)
@@ -528,8 +528,8 @@ def test_a_pair_known_not_to_be_one_person_stays_out_of_the_cluster():
 def test_resolve_authors_keeps_sciper_anchored_clusters():
     from edi_pipeline.merge import authors
 
-    pub = parse_publication(_item([{"value": "Bierlaire, Michel", "authority": UUID_A}, {"value": "Smith, Jane"}]))
-    work = _oa_work("W1", [("A1", "Michel Bierlaire", None, None), ("A2", "Jane Smith", None, None)])
+    pub = parse_publication(_item([{"value": "Dupont, Marie", "authority": UUID_A}, {"value": "Smith, Jane"}]))
+    work = _oa_work("W1", [("A1", "Marie Dupont", None, None), ("A2", "Jane Smith", None, None)])
     out = authors.resolve_authors([pub], [work], [("pub-1", work["id"])], seed=1)
     clusters = authors.kept_clusters(out.partition, out.pair_probabilities)
     # Jane Smith's cluster is dropped
@@ -649,14 +649,14 @@ def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeyp
         assert types == "article|book|book-chapter|conference-paper|preprint|review"   # the indexed types only
         asked.append((tuple(ids), since))
         if since.startswith(str(this_year)):
-            yield {**_oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)]), "type": "article"}
+            yield {**_oa_work("W9", [("A1", "Marie Dupont", None, None), ("A7", "Someone Else", None, None)]), "type": "article"}
             # a part of the cache downloaded before the restriction can still hold other types
-            yield {**_oa_work("W8", [("A1", "Michel Bierlaire", None, None)]), "type": "dataset"}
+            yield {**_oa_work("W8", [("A1", "Marie Dupont", None, None)]), "type": "dataset"}
 
     monkeypatch.setattr(download.openalex, "fetch_works_by_authors", by_authors)
     monkeypatch.setattr(download, "CACHE_DIR", str(tmp_path))
     clusters = [
-        {"sciper": "123456", "infoscience": ["ext_Bierlaire_M"], "openalex": ["A1", "ext_M_Bierlaire"], "doubtful": []},
+        {"sciper": "123456", "infoscience": ["ext_Dupont_M"], "openalex": ["A1", "ext_M_Dupont"], "doubtful": []},
         {"sciper": "654321", "infoscience": [], "openalex": [], "doubtful": ["openalex:A7"]},
     ]
     works = pipeline.load_researcher_works(clusters, since=this_year)
@@ -667,12 +667,12 @@ def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeyp
     pipeline.load_researcher_works(clusters, since=this_year)
     assert len(asked) == 2
 
-    publication = parse_publication(_item([{"value": "Bierlaire, M"}, {"value": "Other, A"}]))
-    work = pipeline.slim_work(_oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)]))
+    publication = parse_publication(_item([{"value": "Dupont, M"}, {"value": "Other, A"}]))
+    work = pipeline.slim_work(_oa_work("W9", [("A1", "Marie Dupont", None, None), ("A7", "Someone Else", None, None)]))
     rows = pipeline.researcher_authorships(clusters, {publication["uuid"]: publication}, {work["id"]: work})
     # The doubtful profile A7 brings nothing to the second researcher.
     assert rows == [
-        ("123456", "infoscience", "pub-1", "ext_Bierlaire_M"), ("123456", "openalex", work["id"], "A1"),
+        ("123456", "infoscience", "pub-1", "ext_Dupont_M"), ("123456", "openalex", work["id"], "A1"),
     ]
 
 
@@ -704,12 +704,12 @@ def test_step_6_publication_records_and_documents():
     def pub(uuid, title, kind="text::journal::journal article", entity="Publication", sponsorship=()):
         return {"uuid": uuid, "title": title, "abstract": None, "doi": None, "year": 2025, "url": f"https://infoscience/{uuid}",
                 "written_at": "EPFL", "entity_type": entity, "type": kind, "sponsorship": list(sponsorship),
-                "authors": [{"name": "Bierlaire, Michel", "sciper": "1", "authority": None},
+                "authors": [{"name": "Dupont, Marie", "sciper": "1", "authority": None},
                             {"name": "Smith, Jane", "sciper": None, "authority": None}]}
 
     def work(wid, title, kind="article", abstract=None):
         return {"openalex_id": wid, "title": title, "abstract": abstract, "doi": f"10.1/{wid.lower()}", "year": 2025,
-                "type": kind, "authors": [{"name": "Michel Bierlaire"}, {"name": "Jane Smith"}]}
+                "type": kind, "authors": [{"name": "Marie Dupont"}, {"name": "Jane Smith"}]}
 
     publications = {p["uuid"]: p for p in (
         pub("u1", "A study of choice models", sponsorship=["TRANSP-OR", "GONE"]),
@@ -733,7 +733,7 @@ def test_step_6_publication_records_and_documents():
     assert by_id["W4"]["is_preprint"]
 
     names = documents.researcher_names(publications.values())
-    assert names == {"1": ("Michel", "Bierlaire")}
+    assert names == {"1": ("Marie", "Dupont")}
     def unit(acronym, cf, name, kind, path):
         return {"acronym": acronym, "name": name, "type": kind, "cf": cf, "code": "9" + (cf or "0"), "head": None, "path": path}
 
@@ -761,12 +761,12 @@ def test_step_6_publication_records_and_documents():
     assert [(u.id, u.cf, u.unit_type, u.acronym_level_2, u.acronym_level_3, u.cf_level_2) for u in first.units] == [
         ("unit:948", "948", "Laboratoire", "ENAC", "IIC", "12000")]
     assert [a.sciper for a in first.authors] == ["1", "2"]
-    assert first.text == "A study of choice models. We study.. Authors: Michel Bierlaire, sciper 2"
+    assert first.text == "A study of choice models. We study.. Authors: Marie Dupont, sciper 2"
     assert [u.id for u in next(p for p in pubs if p.id == "publication:W4").units] == ["unit:code-90"]
 
     michel, other = professors
     assert (michel.name, michel.at_epfl, michel.is_professor, michel.class_acc, michel.orcid, michel.email) == (
-        "Michel Bierlaire", True, True, "Corps professoral", "0000-0001", "1@epfl.ch")
+        "Marie Dupont", True, True, "Corps professoral", "0000-0001", "1@epfl.ch")
     # The unit is the first accreditation; the section where they teach is secondary.
     assert [(u.acronym, u.role) for u in michel.units] == [("TRANSP-OR", "Professeur ordinaire")]
     assert [u.acronym for u in michel.secondary_units] == ["SAR-ENS"]
@@ -816,7 +816,7 @@ def test_load_sources_and_match(monkeypatch):
     from edi_pipeline import pipeline
 
     def raw_item(uuid, doi, title):
-        item = _item([{"value": "Bierlaire, Michel", "authority": UUID_A}])
+        item = _item([{"value": "Dupont, Marie", "authority": UUID_A}])
         item["uuid"] = uuid
         item["metadata"]["dc.identifier.doi"] = [{"value": doi}]
         item["metadata"]["dc.title"] = [{"value": title}]
@@ -824,7 +824,7 @@ def test_load_sources_and_match(monkeypatch):
         return item
 
     def work(wid, doi, title):
-        w = _oa_work(wid, [("A1", "Michel Bierlaire", None, None)])
+        w = _oa_work(wid, [("A1", "Marie Dupont", None, None)])
         w.update(doi=doi, title=title, publication_year=2025, abstract_inverted_index={"big": [0]})
         w["authorships"][0]["institutions"] = [{"id": "I1", "lineage": ["I1"]}]
         return w
@@ -911,12 +911,12 @@ def test_a_thesis_counts_among_its_advisors_publications():
 
     item = _item([{"value": "Student, Sam"}])
     item["metadata"]["dc.contributor.advisor"] = [
-        {"value": "Bierlaire, Michel", "authority": UUID_A},      # sciper 123456
+        {"value": "Dupont, Marie", "authority": UUID_A},      # sciper 123456
         {"value": "External, Advisor"},
     ]
     thesis = parse_publication(item)
     assert thesis["advisors"] == [
-        {"name": "Bierlaire, Michel", "sciper": "123456", "authority": UUID_A},
+        {"name": "Dupont, Marie", "sciper": "123456", "authority": UUID_A},
         {"name": "External, Advisor", "sciper": None, "authority": None},
     ]
     assert [a["name"] for a in thesis["authors"]] == ["Student, Sam"]   # advisors are not authors

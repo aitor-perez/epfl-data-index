@@ -4,7 +4,6 @@ Run parameters (alias name, date ranges, ...) come from environment
 variables / CLI flags, not from this module.
 """
 import os
-from pathlib import Path
 
 INFOSCIENCE_BASE_URL = "https://infoscience.epfl.ch/server/api"
 # Optional bearer token; anonymous access covers public metadata already.
@@ -69,10 +68,11 @@ LDAP_BASE = "o=epfl,c=ch"
 PROFESSOR_CLASSES = frozenset({"Corps professoral", "Professeurs titulaires, boursiers, M.E.R"})
 # What is known about who is who before the author disambiguation runs, one CSV file
 # per source of evidence (merge/links.py), in two folders. LINKS_DIR: what comes from
-# elsewhere (the ORCID service, listeprof), not versioned. FINDINGS_DIR: our own
-# findings, made by hand and versioned with the code.
+# elsewhere (the ORCID service, listeprof). FINDINGS_DIR: our own findings, made by
+# hand. They name people, so neither is in this repository: the findings are kept in a
+# private repository of their own, checked out at that place.
 LINKS_DIR = os.getenv("EDI_LINKS_DIR", "data/links")
-FINDINGS_DIR = os.getenv("EDI_FINDINGS_DIR") or str(Path(__file__).parent / "links")
+FINDINGS_DIR = os.getenv("EDI_FINDINGS_DIR", "data/findings")
 # From this many authors on, setmatch keeps of a publication only the authors who also
 # appear in a smaller one, and the researchers with a sciper (its
 # large_publication_authors): the collaboration papers otherwise take hours.

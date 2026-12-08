@@ -153,7 +153,7 @@ def researcher_names(publications: Iterable[dict[str, Any]]) -> dict[str, tuple[
 
     Infoscience writes "Lastname, Firstname"; a name without a comma is
     taken as a last name. The longest spelling wins a tie, so that
-    "Bierlaire, Michel" is preferred to "Bierlaire, M.".
+    "Doe, Jane" is preferred to "Doe, J.".
     """
     seen: dict[str, Counter[str]] = defaultdict(Counter)
     for publication in publications:

@@ -6,7 +6,7 @@ A shared, searchable index of EPFL research: publications, researchers, units, a
 import epfl_data_index as edi
 
 edi.search("perovskite solar cells", type="professor", size=3)
-# [{'id': 'professor:...', 'name': 'Mohammad Khaja Nazeeruddin', '_score': 0.68, ...}, ...]
+# [{'id': 'professor:123456', 'name': 'Jane Doe', '_score': 0.68, ...}, ...]
 ```
 
 Every document has a `text`, from which an embedding is computed when it is indexed (by a model hosted at [RCP](https://www.epfl.ch/research/facilities/rcp/)). A search embeds your query the same way and returns the closest documents, so it finds documents on the topic even when they share no word with the query.
@@ -109,7 +109,7 @@ edi.knn("unit:634", type="publication", size=10)
 **One document by its ID:**
 
 ```python
-edi.get("professor:105292")   # None when there is no such document
+edi.get("professor:123456")   # by sciper; None when there is no such document
 ```
 
 **Everything of a type**, to filter and count yourself:

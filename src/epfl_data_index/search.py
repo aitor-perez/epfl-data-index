@@ -74,7 +74,7 @@ def get(
     include_embeddings: bool = False,
     index_name: Optional[str] = None,
 ) -> Optional[dict]:
-    """The document of this ID ("professor:105292", "unit:634"), or None when there is none."""
+    """The document of this ID ("professor:123456", "unit:634"), or None when there is none."""
     hits = get_client().search(index=_everything(index_name), body={
         "_source": _source_filter(include_text, include_embeddings),
         "query": {"ids": {"values": [id]}},

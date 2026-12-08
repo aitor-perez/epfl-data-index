@@ -66,7 +66,8 @@ def match_a_call():
 
 def a_researcher():
     """One document by its ID: a person by sciper, with their units and publications."""
-    person = edi.get("professor:105292")
+    sciper = edi.search("dye-sensitized solar cells", type="professor", size=1)[0]["sciper"]   # or one you know
+    person = edi.get(f"professor:{sciper}")
     print(person["name"], "|", [unit["acronym"] for unit in person["units"]], "| professor:", person["is_professor"],
           "| at EPFL:", person["at_epfl"])
     publications = pd.DataFrame(person["publications"])

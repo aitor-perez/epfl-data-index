@@ -298,7 +298,7 @@ def namesake_profiles(
     For common names OpenAlex files a paper or two of an EPFL researcher in
     the profile of a namesake. The disambiguation then rightly links that
     profile (the researcher did sign those papers), and all its works would
-    be credited: Tong Zhang had nine profiles, eight of them other people's.
+    be credited: one researcher had nine profiles, eight of them other people's.
 
     A profile is set aside when two independent signs agree:
 
