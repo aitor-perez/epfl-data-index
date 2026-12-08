@@ -24,7 +24,7 @@ pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git
 Pin to a tag or branch for reproducibility:
 
 ```bash
-pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git@v0.1.0
+pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git@v0.2.0
 ```
 
 ### Developers (editable install)

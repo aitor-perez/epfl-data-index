@@ -1,0 +1,31 @@
+# Tests on every push; a GitLab release for every version tag (v0.2.0), which is what
+# colleagues install:
+#   pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git@v0.2.0
+stages: [test, release]
+
+test:
+  stage: test
+  image: python:3.12-slim
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq git > /dev/null
+    - pip install -q -e ".[pipeline,test]"
+    # setmatch is not on PyPI yet: it is installed from its own project, which must list
+    # this one in Settings > CI/CD > Job token permissions. Replace by `pip install setmatch`
+    # once it is published.
+    - pip install -q "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.epfl.ch/aiperez/setmatch.git@${SETMATCH_REF}"
+  script:
+    - python -m pytest tests/ -q
+  variables:
+    SETMATCH_REF: main
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - echo "Release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: $CI_COMMIT_TAG
+    description: "Install with: pip install git+ssh://git@gitlab-ssh.epfl.ch/p-data/epfl-data-index.git@$CI_COMMIT_TAG"
