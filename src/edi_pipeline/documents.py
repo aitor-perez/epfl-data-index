@@ -69,7 +69,7 @@ def publication_records(
 
     Titles and abstracts are given as plain text (`clean_text`).
 
-    A record is {id, title, abstract, year, doi, type, is_preprint,
+    A record is {id, title, abstract, year, doi, type, openalex_type, is_preprint,
     infoscience_url, openalex_url, written_at, sponsorship, scipers,
     author_names}; `id` is the Infoscience uuid, or the OpenAlex work ID
     ("W...") for a work that is in OpenAlex only.
@@ -97,6 +97,7 @@ def publication_records(
             "year": publication.get("year") or (work or {}).get("year"),
             "doi": publication.get("doi") or (work or {}).get("doi"),
             "type": kind,
+            "openalex_type": (work or {}).get("type"),
             "is_preprint": "preprint" in kind.lower(),
             "infoscience_url": publication.get("url"),
             "openalex_url": work_id if work else None,
@@ -116,6 +117,7 @@ def publication_records(
             "year": work.get("year"),
             "doi": work.get("doi"),
             "type": work["type"],
+            "openalex_type": work["type"],
             "is_preprint": work["type"] == "preprint",
             "infoscience_url": None,
             "openalex_url": work_id,
@@ -252,6 +254,7 @@ def build_documents(
             abstract=record["abstract"],
             written_at=record["written_at"],
             publication_type=record["type"],
+            openalex_type=record["openalex_type"],
             authors=authors,
             units=[nested_unit(unit) for unit in record_units],
         ))

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -20,6 +21,10 @@ from edi_pipeline.config import (
     EPFL_OPENALEX_ID,
     IMPLAUSIBLE_MAX_EPFL_SHARE,
     IMPLAUSIBLE_WORKS_PER_YEAR,
+    INDEXED_OPENALEX_TYPES,
+    NAMESAKE_MAX_MATCHED,
+    NAMESAKE_MAX_MATCHED_SHARE,
+    NAMESAKE_MIN_WORKS,
 )
 from edi_pipeline.download import (
     download_infoscience,
@@ -164,6 +169,11 @@ def load_researcher_works(
     as the OpenAlex side of `load_sources` (from one year before `since`),
     through the per-year cache of `download_openalex_by_authors`.
 
+    Only the types that are indexed (`config.INDEXED_OPENALEX_TYPES`) are
+    fetched and kept: the others (datasets, peer reviews, software...) would
+    never be shown and inflate what a profile seems to hold; one researcher
+    had 875 monthly dataset entries of a facility. Steps 1 to 4 keep every type.
+
     Works of `config.LARGE_PUBLICATION_AUTHORS` authors or more come with
     their first 100 authors: `researcher_authorships` credits such a work to
     a researcher only if they are among those.
@@ -172,7 +182,9 @@ def load_researcher_works(
     years = range(since - 1, date.today().year + 1)
     works: dict[str, dict[str, Any]] = {}
     for work in download_openalex_by_authors(_openalex_author_ids(clusters), years=years, refresh=refresh):
-        works.setdefault(work["id"], slim_work(work))
+        # Parts of the cache downloaded before 8 December 2026 hold every type.
+        if work.get("type") in INDEXED_OPENALEX_TYPES:
+            works.setdefault(work["id"], slim_work(work))
     return works
 
 
@@ -185,7 +197,10 @@ def researcher_authorships(
 
     An Infoscience publication counts for a researcher when one of its
     authors is the sciper or one of the cluster's other Infoscience
-    profiles; an OpenAlex work when one of its authors is one of the
+    profiles, or when the sciper is one of its advisors: a supervised thesis
+    counts among its director's publications, as listeprof had it (decided
+    on 8 December 2026; neither source lists an advisor as an author, and
+    advisors take no part in the author disambiguation). An OpenAlex work when one of its authors is one of the
     cluster's OpenAlex author IDs (of the first 100, for a work fetched in
     step 5 with 300 authors or more: a collaboration paper is then credited
     through its Infoscience record, when there is one). The profile is the
@@ -203,6 +218,10 @@ def researcher_authorships(
         for author in publication["authors"]:
             profile = authors.infoscience_profile_id(author)
             if profile in infoscience_owner:
+                rows.add((infoscience_owner[profile], authors.INFOSCIENCE, publication["uuid"], profile))
+        for advisor in publication.get("advisors", ()):
+            profile = f"sciper_{advisor['sciper']}"
+            if advisor["sciper"] and profile in infoscience_owner:
                 rows.add((infoscience_owner[profile], authors.INFOSCIENCE, publication["uuid"], profile))
     for work in works.values():
         for authorship in work["authorships"]:
@@ -255,3 +274,75 @@ def implausible_profiles(
         profile: entry for profile, entry in counts.items()
         if entry["works"] >= works_per_year * years and entry["tied"] < max_epfl_share * entry["works"]
     }
+
+
+_ORCID = re.compile(r"\d{4}-\d{4}-\d{4}-\d{3}[\dX]")
+
+
+def _bare_orcid(value: Any) -> str | None:
+    found = _ORCID.search(value) if isinstance(value, str) else None
+    return found.group(0) if found else None
+
+
+def namesake_profiles(
+    authorships: Iterable[tuple[str, str, str, str]],
+    works: dict[str, dict[str, Any]],
+    matched_works: Iterable[str],
+    orcid_by_sciper: dict[str, str] | None = None,
+    min_works: int = NAMESAKE_MIN_WORKS,
+    max_matched: int = NAMESAKE_MAX_MATCHED,
+    max_matched_share: float = NAMESAKE_MAX_MATCHED_SHARE,
+) -> dict[str, dict[str, Any]]:
+    """Step 5: the kept OpenAlex profiles that belong to somebody with the researcher's name.
+
+    For common names OpenAlex files a paper or two of an EPFL researcher in
+    the profile of a namesake. The disambiguation then rightly links that
+    profile (the researcher did sign those papers), and all its works would
+    be credited: Tong Zhang had nine profiles, eight of them other people's.
+
+    A profile is set aside when two independent signs agree:
+
+    - its ORCID in OpenAlex is not the researcher's. The researcher's ORCID
+      is the one EPFL's ORCID service gives (`orcid_by_sciper`), or else that
+      of their main profile, the one with the most works matched to an
+      Infoscience record; a profile without ORCID is never set aside, nor
+      any profile of a researcher for whom neither is known;
+    - it holds `min_works` works or more, of which at most `max_matched`,
+      and under `max_matched_share`, are matched to an Infoscience record
+      (`matched_works`, OpenAlex work IDs).
+
+    The few papers of the researcher that such a profile holds are in
+    Infoscience, so they stay credited through that side. Checked on the
+    index of 2 December 2026: 139 of the 142 profiles with the second sign
+    also had the first, and the public ORCID records of a sample of them
+    were other people's (`edi_pipeline/AGENTS.md`).
+
+    Returns {profile: {"sciper", "works", "matched", "orcid", "researcher_orcid"}}.
+    """
+    matched = set(matched_works)
+    known = {str(sciper): _bare_orcid(orcid) for sciper, orcid in (orcid_by_sciper or {}).items()}
+    profiles: dict[str, dict[str, Any]] = {}
+    for sciper, source, record, profile in authorships:
+        if source != "openalex":
+            continue
+        entry = profiles.setdefault(profile, {"sciper": sciper, "works": 0, "matched": 0, "orcid": None})
+        entry["works"] += 1
+        entry["matched"] += record in matched
+        if entry["orcid"] is None:
+            entry["orcid"] = next(
+                (_bare_orcid(authorship["author"].get("orcid")) for authorship in works[record]["authorships"]
+                 if (authorship["author"]["id"] or "").rsplit("/", 1)[-1] == profile), None)
+    main: dict[str, dict[str, Any]] = {}
+    for entry in profiles.values():
+        if entry["matched"] > main.get(entry["sciper"], {"matched": 0})["matched"]:
+            main[entry["sciper"]] = entry
+    set_aside = {}
+    for profile, entry in profiles.items():
+        researcher = known.get(entry["sciper"]) or main.get(entry["sciper"], {}).get("orcid")
+        if (
+            entry["orcid"] and researcher and entry["orcid"] != researcher
+            and entry["works"] >= min_works
+            and entry["matched"] <= max_matched and entry["matched"] < max_matched_share * entry["works"]
+        ):
+            set_aside[profile] = {**entry, "researcher_orcid": researcher}
+    return set_aside

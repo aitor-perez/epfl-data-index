@@ -54,7 +54,8 @@ Every document has `id`, `type`, `name`, `url`, `created`, `updated`, plus `text
 |---|---|
 | `title`, `abstract`, `year`, `doi` | |
 | `publication_type` | Infoscience's type when the record is in Infoscience (`text::journal::journal article::research article`, `text::thesis::doctoral thesis`...), OpenAlex's otherwise (`article`, `conference-paper`, `preprint`...) |
-| `infoscience_url`, `openalex_url` | Which sources hold it: both, or one |
+| `openalex_type` | OpenAlex's type (`article`, `review`, `preprint`...) whenever the publication is in OpenAlex, also when it is in Infoscience too |
+| `infoscience_url`, `openalex_url` | Which sources hold it: both, or one. To keep what Infoscience holds, filter on a non-empty `infoscience_url` |
 | `written_at` | `"EPFL"` when Infoscience says it was written at EPFL; empty for works deposited afterwards and for OpenAlex-only works |
 | `authors` | The authors **who are researchers in the index**, not all authors: `id`, `sciper`, `name`, `firstname`, `lastname` |
 | `units` | The units the publication is attributed to in Infoscience; empty for OpenAlex-only works |

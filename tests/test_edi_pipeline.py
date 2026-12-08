@@ -646,9 +646,12 @@ def test_step_5_works_of_the_kept_profiles_and_who_signed_what(tmp_path, monkeyp
 
     def by_authors(ids, since, until=None, types=None, large_from=None):
         assert large_from == 300
+        assert types == "article|book|book-chapter|conference-paper|preprint|review"   # the indexed types only
         asked.append((tuple(ids), since))
         if since.startswith(str(this_year)):
-            yield _oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)])
+            yield {**_oa_work("W9", [("A1", "Michel Bierlaire", None, None), ("A7", "Someone Else", None, None)]), "type": "article"}
+            # a part of the cache downloaded before the restriction can still hold other types
+            yield {**_oa_work("W8", [("A1", "Michel Bierlaire", None, None)]), "type": "dataset"}
 
     monkeypatch.setattr(download.openalex, "fetch_works_by_authors", by_authors)
     monkeypatch.setattr(download, "CACHE_DIR", str(tmp_path))
@@ -901,3 +904,54 @@ def test_no_index_is_created_when_the_embedding_model_does_not_answer(tmp_path, 
     with pytest.raises(RuntimeError, match="nothing was indexed"):
         steps.index(tmp_path)
     assert not created
+
+
+def test_a_thesis_counts_among_its_advisors_publications():
+    from edi_pipeline import pipeline
+
+    item = _item([{"value": "Student, Sam"}])
+    item["metadata"]["dc.contributor.advisor"] = [
+        {"value": "Bierlaire, Michel", "authority": UUID_A},      # sciper 123456
+        {"value": "External, Advisor"},
+    ]
+    thesis = parse_publication(item)
+    assert thesis["advisors"] == [
+        {"name": "Bierlaire, Michel", "sciper": "123456", "authority": UUID_A},
+        {"name": "External, Advisor", "sciper": None, "authority": None},
+    ]
+    assert [a["name"] for a in thesis["authors"]] == ["Student, Sam"]   # advisors are not authors
+
+    clusters = [{"sciper": "123456", "infoscience": [], "openalex": [], "doubtful": []}]
+    rows = pipeline.researcher_authorships(clusters, {thesis["uuid"]: thesis}, {})
+    assert rows == [("123456", "infoscience", "pub-1", "sciper_123456")]
+
+
+def test_a_namesakes_profile_is_set_aside_on_two_signs():
+    from edi_pipeline import pipeline
+
+    def work(wid, author, orcid):
+        return {"id": wid, "authorships": [{"author": {"id": f"https://openalex.org/{author}", "orcid": orcid}}]}
+
+    mine, other = "https://orcid.org/0000-0001-0000-0001", "https://orcid.org/0000-0002-0000-0002"
+    works, rows = {}, []
+    def credit(sciper, profile, orcid, n):
+        for i in range(n):
+            wid = f"{profile}-{i}"
+            works[wid] = work(wid, profile, orcid)
+            rows.append((sciper, "openalex", wid, profile))
+    credit("1", "A-main", mine, 20)        # the researcher's own profile: 15 works matched
+    credit("1", "A-namesake", other, 40)   # another ORCID, 2 works matched of 40
+    credit("1", "A-small", other, 10)      # another ORCID, but few works
+    credit("1", "A-no-orcid", None, 40)    # no ORCID: no first sign
+    credit("1", "A-tied", other, 40)       # another ORCID, but 10 works matched
+    credit("2", "B-only", other, 40)       # a researcher with no known ORCID and no matched profile
+    matched = [f"A-main-{i}" for i in range(15)] + ["A-namesake-0", "A-namesake-1"] + [f"A-tied-{i}" for i in range(10)]
+
+    found = pipeline.namesake_profiles(rows, works, matched)
+    assert set(found) == {"A-namesake"}
+    assert found["A-namesake"] == {
+        "sciper": "1", "works": 40, "matched": 2, "orcid": "0000-0002-0000-0002", "researcher_orcid": "0000-0001-0000-0001"}
+
+    # EPFL's ORCID service says who the researcher is: it wins over the main profile.
+    found = pipeline.namesake_profiles(rows, works, matched, {"1": other, "2": mine})
+    assert set(found) == {"B-only"}

@@ -20,6 +20,9 @@ class Publication(Document):
     # Kind of publication: Infoscience's dc.type when the record is in
     # Infoscience, OpenAlex's work type otherwise.
     publication_type: Optional[str] = None
+    # OpenAlex's work type ("article", "preprint"...), whenever the
+    # publication is in OpenAlex, also when Infoscience decides publication_type.
+    openalex_type: Optional[str] = None
 
     authors: list["NestedProfessor"] = []
     units: list["NestedUnit"] = []

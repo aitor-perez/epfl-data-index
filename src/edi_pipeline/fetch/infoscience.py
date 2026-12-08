@@ -214,7 +214,9 @@ def parse_publication(item: dict[str, Any]) -> dict[str, Any]:
     """Extract publication + authors (with scipers) from a raw search item.
 
     `authors` keeps record order, each as {name, sciper, authority}: see
-    `_parse_author`. `sciper` is None for authors with no EPFL link. The DOI
+    `_parse_author`. `sciper` is None for authors with no EPFL link.
+    `advisors` are the thesis directors (`dc.contributor.advisor`), in the
+    same form; Infoscience keeps them apart from the authors. The DOI
     is normalized (bare, lowercase). `sponsorship` lists the on-record unit/funding
     attributions (lab short codes such as "LIDIAP") — the field the
     Infoscience team recommends for lab-level attribution. `written_at` is
@@ -243,4 +245,5 @@ def parse_publication(item: dict[str, Any]) -> dict[str, Any]:
         "type": _first(md, "dc.type"),
         "sponsorship": [str(e["value"]) for e in _values(md, "dc.description.sponsorship")],
         "authors": authors,
+        "advisors": [_parse_author(entry, sciper_map) for entry in _values(md, "dc.contributor.advisor")],
     }

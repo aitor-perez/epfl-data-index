@@ -83,6 +83,13 @@ LARGE_PUBLICATION_AUTHORS = 300
 # affiliation): OpenAlex puts several people with a common name into one profile.
 IMPLAUSIBLE_WORKS_PER_YEAR = 25
 IMPLAUSIBLE_MAX_EPFL_SHARE = 0.10
+# Nor those of a namesake's profile: one whose ORCID is not the researcher's, and that
+# holds this many works or more with at most this many, and under this share, matched
+# to an Infoscience record. OpenAlex files a paper or two of the researcher in the
+# profile of somebody with the same name (see pipeline.namesake_profiles).
+NAMESAKE_MIN_WORKS = 30
+NAMESAKE_MAX_MATCHED = 3
+NAMESAKE_MAX_MATCHED_SHARE = 0.06
 # A profile stays in a researcher's cluster if a chain of links of at least this
 # probability joins it to the sciper (merge/authors.py, kept_clusters).
 MIN_CLUSTER_LINK = 0.5

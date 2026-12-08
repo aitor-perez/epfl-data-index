@@ -32,6 +32,7 @@ from edi_pipeline.fetch.orcid import fetch_orcid_map
 from edi_pipeline.merge.publications import write_results
 from edi_pipeline.pipeline import (
     implausible_profiles,
+    namesake_profiles,
     load_researcher_works,
     load_sources,
     match_publications,
@@ -155,10 +156,10 @@ def works(since: int | None = None, data: Path = Path("data"), refresh: bool = F
     Reads <data>/authors/clusters.jsonl, fetches from OpenAlex every work of the kept
     profiles (with or without an EPFL affiliation), matches the researchers' Infoscience
     publications with all the OpenAlex works now known, and sets aside the OpenAlex
-    profiles whose works are not credited (pipeline.implausible_profiles).
+    profiles whose works are not credited (pipeline.implausible_profiles, namesake_profiles).
 
     Output, in <data>/publications/: authorships.csv (sciper, source, record_id,
-    profile_id), matches.csv, duplicates.csv, implausible_profiles.csv.
+    profile_id), matches.csv, duplicates.csv, implausible_profiles.csv, namesake_profiles.csv.
     """
     since = _since(since)
     out_dir = data / "publications"
@@ -190,6 +191,15 @@ def works(since: int | None = None, data: Path = Path("data"), refresh: bool = F
         )
     left_out = sum(entry["works"] for entry in set_aside.values())
     authorships = [row for row in authorships if row[3] not in set_aside]
+    namesakes = namesake_profiles(authorships, known_works, (work["id"] for _, work, *_ in matches), fetch_orcid_map())
+    with open(out_dir / "namesake_profiles.csv", "w", newline="", encoding="utf-8") as out:
+        writer = csv.writer(out)
+        writer.writerow(["sciper", "profile_id", "works", "matched_to_infoscience", "orcid", "researcher_orcid"])
+        writer.writerows(
+            (entry["sciper"], profile, entry["works"], entry["matched"], entry["orcid"], entry["researcher_orcid"])
+            for profile, entry in sorted(namesakes.items(), key=lambda item: -item[1]["works"])
+        )
+    authorships = [row for row in authorships if row[3] not in namesakes]
     signed = {(source, record) for _, source, record, _ in authorships}
     with open(out_dir / "authorships.csv", "w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
@@ -206,6 +216,8 @@ def works(since: int | None = None, data: Path = Path("data"), refresh: bool = F
     print(f"{len(matches)} pairs of records are one publication in both sources -> {out_dir / 'matches.csv'}")
     print(f"{len(set_aside)} OpenAlex profiles set aside as implausible, {left_out} works not credited "
           f"-> {out_dir / 'implausible_profiles.csv'}")
+    print(f"{len(namesakes)} OpenAlex profiles set aside as a namesake's, "
+          f"{sum(entry['works'] for entry in namesakes.values())} works not credited -> {out_dir / 'namesake_profiles.csv'}")
 
 
 def documents(since: int | None = None, data: Path = Path("data")) -> None:
@@ -259,7 +271,9 @@ def index(data: Path = Path("data"), index_name: str | None = None) -> None:
     """Publish <data>/documents/*.jsonl as the index's publications, professors and units.
 
     The documents go into a new dated index, with a copy of what the pipeline does not
-    build (grants, EU calls). Only when it is complete does the index's name
+    build (grants, EU calls). The previous index is the cache of embeddings: a document
+    whose text did not change keeps the embedding it had, and only the new documents and
+    those with another text are embedded. Only when the new index is complete does the index's name
     (`index_name`; None is OPENSEARCH_INDEX_NAME) move to it, in one step: searches see the
     old documents until then, and a run that fails leaves the index as it was. The three
     latest dated indices are kept.
@@ -287,19 +301,17 @@ def index(data: Path = Path("data"), index_name: str | None = None) -> None:
 
     index_name = index_name or CONFIG["OPENSEARCH_INDEX_NAME"]
     client = get_client()
+    previous = index_name if client.indices.exists(index=index_name) else None
     version = store.new_version(index_name)
     try:
-        copied = store.copy_documents(index_name, version, list(INDEXED_TYPES)) if client.indices.exists(index=index_name) else 0
-        store.index_documents(docs, index_name=version)
-        client.indices.refresh(index=version, request_timeout=600)
-        held = client.count(index=version, request_timeout=600)["count"]
-        if held != copied + len(docs):
-            raise RuntimeError(f"{version} holds {held} documents, not the {copied} copied and {len(docs)} built")
+        counts = store.fill_version(version, docs, previous)
     except BaseException:
         client.indices.delete(index=version)  # the index's name still points at the previous documents
         raise
     removed = store.publish_version(version, index_name)
-    print(f"index {index_name} -> {version}: {len(docs)} documents built, {copied} copied from the previous one"
+    print(f"index {index_name} -> {version}: {len(docs)} documents built: {counts['embedded']} embedded (new, or with "
+          f"another text), {counts['updated']} updated with the embedding they had, {counts['unchanged']} unchanged; "
+          f"{counts['removed']} no longer built; {counts['others']} of other types copied"
           + (f"; deleted {', '.join(removed)}" if removed else ""))
 
 

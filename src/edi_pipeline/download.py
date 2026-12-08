@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from edi_pipeline.config import CACHE_DIR, CACHE_MAX_AGE_DAYS, LARGE_PUBLICATION_AUTHORS
+from edi_pipeline.config import CACHE_DIR, CACHE_MAX_AGE_DAYS, INDEXED_OPENALEX_TYPES, LARGE_PUBLICATION_AUTHORS
 from edi_pipeline.fetch import infoscience, openalex
 
 logger = logging.getLogger(__name__)
@@ -203,7 +203,8 @@ def download_openalex_by_authors(
 
     def fetch(part_ids: list[str]) -> FetchRange:
         return lambda since, until: openalex.fetch_works_by_authors(
-            part_ids, since, until=until, large_from=LARGE_PUBLICATION_AUTHORS)
+            part_ids, since, until=until, types="|".join(sorted(INDEXED_OPENALEX_TYPES)),
+            large_from=LARGE_PUBLICATION_AUTHORS)
 
     parts = []
     if root.is_dir():
